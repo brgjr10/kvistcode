@@ -5,6 +5,17 @@ and the notes shown by the in-app updater, so write for people using the app.
 `scripts/release_notes.py` refuses to cut a release whose section is missing or empty (see
 docs/RELEASING.md).
 
+## v0.9.0 — 2026-12-15
+
+Agent Company is here: organize agents into departments, hand them work as tasks, follow subtasks to a finished result, and approve, deny or redirect it before it counts as done.
+
+- Agent Company: create departments and add agents as members, each with roles and allowed or blocked tools. Departments hold tasks and subtasks, approval requests, shared context the whole department can read, MCP servers, and handoffs to another department. Company data is stored in a new schema version (v4); existing projects, agents and history load as before.
+- Task lifecycle in Core: assign a task to a department or member, break it down into subtasks, and track each subtask to completion with its output and artifacts. When the work is ready, request approval: approving completes the task, denying sends it back with your feedback, and redirecting hands it to another department.
+- Approvals: departments that do not require approval auto-approve finished work, and approval rules can say to auto-approve, require review, or notify only for matching work. The Approvals queue shows what is waiting on you, with the subtask summaries that asked for it.
+- Company, Departments and Approvals views: a Company overview, a department page with its members, tasks and settings, and an Approvals queue, kept up to date as work changes. The command palette opens these views and starts company actions, and the ToolPicker chooses which tools a department or member may use.
+- GitHub for departments: browse repositories with the GitHub CLI, clone one, and import it as a department's project, so company work starts from real code.
+- Under the hood, the 30 new company commands are wired through the app, the UI and the mock backend, and checked against the command contract (228 commands). A CI warnings-as-errors failure in the new company storage code is fixed too — a lock that no longer needed to be mutable, and allowances for API surface that is not wired up yet — with no change in behavior.
+
 ## v0.8.1 — 2026-11-25
 
 Add agents from the ACP Registry, more presets, a smarter message box, keyboard shortcuts you can change, and Codex, OpenCode and Cursor catching up with Claude.
