@@ -2320,6 +2320,8 @@ impl AgentCtx {
     /// Allocates and returns the next timeline sequence number. Safe on `&self`
     /// because `seq` sits behind the `st` mutex; gaps are harmless (ordering
     /// only), and items created via `push_locked` continue from the same counter.
+    // Timeline-seq API for session-side callers; manager.rs tracks its own base seq.
+    #[allow(dead_code)]
     pub fn next_seq(&self) -> u64 {
         let mut st = self.st.lock();
         st.seq += 1;
@@ -2329,6 +2331,8 @@ impl AgentCtx {
     /// Reads the department's most recent shared-context messages (newest
     /// `last_n` rows), returned oldest-first for syncing into this agent's
     /// view. No-op (empty) when the Core weak handle is gone.
+    // Session-side department-context API; Core-level equivalents live in manager.rs.
+    #[allow(dead_code)]
     pub fn sync_department_context(
         &self,
         department_id: &str,
@@ -2349,6 +2353,8 @@ impl AgentCtx {
     /// Persists a message to the department's shared context and emits
     /// `ContextMessageAdded`. When the Core weak handle is gone the message
     /// is returned unchanged (store-only no-op) so callers never panic.
+    // Session-side department-context API; Core-level equivalents live in manager.rs.
+    #[allow(dead_code)]
     pub fn inject_context_message(
         &self,
         department_id: &str,
@@ -2379,6 +2385,8 @@ impl AgentCtx {
 
     /// Broadcasts a message authored by this agent (`agent_id`) to the
     /// department's shared context; see `inject_context_message`.
+    // Session-side department-context API; Core-level equivalents live in manager.rs.
+    #[allow(dead_code)]
     pub fn broadcast_to_department(
         &self,
         department_id: &str,

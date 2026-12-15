@@ -1184,6 +1184,7 @@ impl Db {
 
     // ---- departments ----
 
+    #[allow(clippy::too_many_arguments)]
     pub fn put_department(
         &self,
         id: &str,
@@ -1265,6 +1266,7 @@ impl Db {
 
     // ---- department_members ----
 
+    #[allow(clippy::too_many_arguments)]
     pub fn put_department_member(
         &self,
         id: &str,
@@ -1311,6 +1313,8 @@ impl Db {
         Ok(out)
     }
 
+    // Db API surface for the Agent Company features; manager.rs upserts via put_* instead.
+    #[allow(dead_code)]
     pub fn update_department_member_status(&self, id: &str, status: &str) -> anyhow::Result<()> {
         let now = crate::model::now_ms();
         self.conn.lock().execute(
@@ -1320,6 +1324,8 @@ impl Db {
         Ok(())
     }
 
+    // Db API surface for the Agent Company features; manager.rs upserts via put_* instead.
+    #[allow(dead_code)]
     pub fn update_department_member_task(
         &self,
         id: &str,
@@ -1342,6 +1348,7 @@ impl Db {
 
     // ---- task_assignments ----
 
+    #[allow(clippy::too_many_arguments)]
     pub fn put_task(
         &self,
         id: &str,
@@ -1393,9 +1400,11 @@ impl Db {
         Ok(out)
     }
 
+    // Db API surface for the Agent Company features; manager.rs upserts via put_* instead.
+    #[allow(dead_code)]
     pub fn update_task_status(&self, id: &str, status: &str) -> anyhow::Result<()> {
         let now = crate::model::now_ms();
-        let mut conn = self.conn.lock();
+        let conn = self.conn.lock();
         let mut stmt =
             conn.prepare("UPDATE task_assignments SET status = ?1, updated_at = ?2 WHERE id = ?3")?;
         stmt.execute(params![status, now, id])?;
@@ -1404,6 +1413,7 @@ impl Db {
 
     // ---- subtasks ----
 
+    #[allow(clippy::too_many_arguments)]
     pub fn put_subtask(
         &self,
         id: &str,
@@ -1451,6 +1461,8 @@ impl Db {
         Ok(out)
     }
 
+    // Db API surface for the Agent Company features; manager.rs upserts via put_* instead.
+    #[allow(dead_code)]
     pub fn update_subtask_status(&self, id: &str, status: &str) -> anyhow::Result<()> {
         let now = crate::model::now_ms();
         self.conn.lock().execute(
@@ -1462,6 +1474,7 @@ impl Db {
 
     // ---- approval_requests ----
 
+    #[allow(clippy::too_many_arguments)]
     pub fn put_approval_request(
         &self,
         id: &str,
@@ -1524,6 +1537,7 @@ impl Db {
 
     // ---- department_context ----
 
+    #[allow(clippy::too_many_arguments)]
     pub fn put_context_message(
         &self,
         id: &str,
@@ -1593,6 +1607,9 @@ impl Db {
 
     // ---- department_knowledge ----
 
+    // Part of the Db API surface for the Agent Company knowledge/handoff features; not yet called.
+    #[allow(dead_code)]
+    #[allow(clippy::too_many_arguments)]
     pub fn put_knowledge(
         &self,
         id: &str,
@@ -1619,6 +1636,8 @@ impl Db {
     // object string per row built from the real columns, with camelCase keys
     // matching ContextKnowledge's serde names; `tags` is embedded as parsed
     // JSON (falling back to []).
+    // Part of the Db API surface for the Agent Company knowledge/handoff features; not yet called.
+    #[allow(dead_code)]
     pub fn search_knowledge(
         &self,
         department_id: &str,
@@ -1735,6 +1754,8 @@ impl Db {
         Ok(out)
     }
 
+    // Db API surface for the Agent Company features; manager.rs upserts via put_* instead.
+    #[allow(dead_code)]
     pub fn update_department_mcp_server(
         &self,
         id: &str,
@@ -1750,6 +1771,9 @@ impl Db {
 
     // ---- handoffs ----
 
+    // Part of the Db API surface for the Agent Company knowledge/handoff features; not yet called.
+    #[allow(dead_code)]
+    #[allow(clippy::too_many_arguments)]
     pub fn put_handoff(
         &self,
         id: &str,
@@ -1772,6 +1796,8 @@ impl Db {
     // per row built from the real columns, with camelCase keys matching
     // HandoffRecord's serde names (`subtask_id` column, `subtaskId` key);
     // `artifacts` is embedded as parsed JSON (falling back to []).
+    // Part of the Db API surface for the Agent Company knowledge/handoff features; not yet called.
+    #[allow(dead_code)]
     pub fn list_handoffs(&self, subtask_id: &str) -> anyhow::Result<Vec<String>> {
         let conn = self.reader.lock();
         let mut stmt = conn.prepare(
