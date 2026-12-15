@@ -11,3 +11,5 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 apps/desktop/src-tauri/gen/
+repos/
+*.db*

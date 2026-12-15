@@ -12,7 +12,17 @@ import {
 import { createCoalescedWriter } from "@/lib/throttle";
 import type { Agent, Provider, Schedule } from "@/lib/types";
 
-export type View = "agents" | "mission" | "compare" | "schedules" | "usage" | "accounts" | "settings";
+export type View =
+  | "agents"
+  | "mission"
+  | "compare"
+  | "schedules"
+  | "usage"
+  | "accounts"
+  | "company"
+  | "departments"
+  | "approvals"
+  | "settings";
 
 /** Mission Control's two lenses on the fleet: the agents that need you, and every agent. */
 export type MissionTab = "needs" | "all" | "board";
@@ -72,6 +82,8 @@ interface UiStore {
   /** Which Mission Control tab is showing. null: not chosen yet, so the view picks one when it opens. */
   missionTab: MissionTab | null;
   selectedAgentId: string | null;
+  /** Department shown in the Departments view (set by the Company dashboard and the list). */
+  selectedDepartmentId: string | null;
   /** Agents shown together in a grid on the Agents page (the open agent is one of them). null: just the open agent. */
   tileGroup: string[] | null;
   compareGroupId: string | null;
@@ -140,6 +152,9 @@ interface UiStore {
   /** Open Mission Control on a tab. */
   openMission: (tab: MissionTab) => void;
   openAgent: (id: string) => void;
+  /** Open the Departments view on a department. */
+  openDepartment: (id: string) => void;
+  setSelectedDepartmentId: (id: string | null) => void;
   /** Show several agents together in a grid (and focus one of them). */
   openAgents: (ids: string[], focusId?: string) => void;
   /** Open an agent and scroll its timeline to one item (e.g. a sub-agent's card). */
@@ -323,7 +338,18 @@ function readInspector(): boolean {
   }
 }
 
-const VIEWS: View[] = ["agents", "mission", "compare", "schedules", "usage", "accounts", "settings"];
+const VIEWS: View[] = [
+  "agents",
+  "mission",
+  "compare",
+  "schedules",
+  "usage",
+  "accounts",
+  "company",
+  "departments",
+  "approvals",
+  "settings",
+];
 
 /**
  * A `?view=` value as a view plus (for Mission Control) the tab it implies. "triage" and "inbox" are the
@@ -356,6 +382,7 @@ export const useUi = create<UiStore>((set) => ({
   view: initial.view,
   missionTab: initial.tab,
   selectedAgentId: initial.agent,
+  selectedDepartmentId: null,
   tileGroup: null,
   compareGroupId: null,
   settingsSection: "appearance",
@@ -428,6 +455,8 @@ export const useUi = create<UiStore>((set) => ({
   // Opening one of the agents already shown together just moves focus; anything else leaves the grid.
   openAgent: (id) =>
     set((s) => ({ view: "agents", selectedAgentId: id, tileGroup: s.tileGroup?.includes(id) ? s.tileGroup : null })),
+  openDepartment: (id) => set({ view: "departments", selectedDepartmentId: id }),
+  setSelectedDepartmentId: (selectedDepartmentId) => set({ selectedDepartmentId }),
   openAgents: (ids, focusId) => {
     const group = [...new Set(ids)];
     set({

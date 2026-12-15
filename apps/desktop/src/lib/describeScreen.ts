@@ -24,6 +24,9 @@ const SCREEN_NAME: Record<string, string> = {
   schedules: "Schedules",
   usage: "Usage",
   accounts: "Accounts",
+  company: "Company",
+  departments: "Departments",
+  approvals: "Approvals",
   settings: "Settings",
 };
 

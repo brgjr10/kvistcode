@@ -35,6 +35,9 @@ const VIEW_LABEL: Record<View, string> = {
   schedules: "Schedules",
   usage: "Usage",
   accounts: "Accounts",
+  company: "Company",
+  departments: "Departments",
+  approvals: "Approvals",
   settings: "Settings",
 };
 

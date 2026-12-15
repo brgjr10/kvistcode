@@ -34,7 +34,7 @@ function ScreenNav() {
   // The same count as the Needs you tab and the window title.
   const needs = useTriageCount();
   return (
-    <nav aria-label="Primary" className="flex shrink-0 items-center justify-between border-t border-line/60 px-3 pb-2.5 pt-2">
+    <nav aria-label="Primary" className="flex shrink-0 flex-wrap items-center justify-center gap-x-1 gap-y-1 border-t border-line/60 px-2 pb-2.5 pt-2">
       {ITEMS.map((item) => {
         const active = view === item.view;
         const Icon = item.icon;
@@ -54,7 +54,7 @@ function ScreenNav() {
               aria-current={active ? "page" : undefined}
               onClick={() => setView(item.view)}
               className={cn(
-                "relative flex h-8 w-9 items-center justify-center rounded-[10px] transition-[color,background-color,transform] duration-150 active:scale-95",
+                "relative flex h-8 w-8 items-center justify-center rounded-[10px] transition-[color,background-color,transform] duration-150 active:scale-95",
                 active ? "text-fg" : "text-steel hover:bg-raised/60 hover:text-fg",
               )}
             >

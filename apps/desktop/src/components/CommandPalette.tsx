@@ -14,6 +14,9 @@ import {
   ZoomOut,
   Bell,
   BellOff,
+  Building2,
+  ClipboardCheck,
+  FolderGit2,
   GitCompare,
   GitPullRequest,
   Globe,
@@ -41,6 +44,7 @@ import {
   ListTodo,
   Rocket,
   MessagesSquare,
+  Network,
   Palette as PaletteIcon,
   PanelRight,
   Plus,
@@ -53,6 +57,7 @@ import {
   Users,
   Volume2,
   VolumeX,
+  Wrench,
 } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
@@ -479,6 +484,26 @@ function Palette({ onClose }: { onClose: () => void }) {
                 onSelect={() => run(() => openShortcutHelp())}
               />
             </Command.Group>
+            <Command.Group heading="Company" className={groupClass}>
+              <PaletteAction
+                icon={<Building2 />}
+                label="Company Dashboard"
+                keywords={["company", "dashboard", "ceo", "boss"]}
+                onSelect={() => run(() => ui.setView("company"))}
+              />
+              <PaletteAction
+                icon={<Network />}
+                label="Departments"
+                keywords={["department list", "teams", "company"]}
+                onSelect={() => run(() => ui.setView("departments"))}
+              />
+              <PaletteAction
+                icon={<ClipboardCheck />}
+                label="Approvals Queue"
+                keywords={["approval queue", "pending approvals", "company"]}
+                onSelect={() => run(() => ui.setView("approvals"))}
+              />
+            </Command.Group>
           </>
         )}
 
@@ -792,6 +817,51 @@ function Palette({ onClose }: { onClose: () => void }) {
                 shortcut={caps("forward")}
                 keywords={["forward", "next", "history"]}
                 onSelect={() => run(goForward)}
+              />
+            </Command.Group>
+
+            <Command.Group heading="Company" className={groupClass}>
+              <PaletteAction
+                icon={<Building2 />}
+                label="Company Dashboard"
+                keywords={["company", "dashboard", "ceo", "departments overview", "boss"]}
+                onSelect={() => run(() => ui.setView("company"))}
+              />
+              <PaletteAction
+                icon={<Network />}
+                label="Departments"
+                keywords={["go to departments", "department list", "teams", "company"]}
+                onSelect={() => run(() => ui.setView("departments"))}
+              />
+              <PaletteAction
+                icon={<ClipboardCheck />}
+                label="Approvals Queue"
+                keywords={["go to approvals", "approval queue", "pending approvals", "review queue", "company"]}
+                onSelect={() => run(() => ui.setView("approvals"))}
+              />
+              <PaletteAction
+                icon={<Plus />}
+                label="Create Department"
+                keywords={["new department", "add department", "create", "company"]}
+                onSelect={() => run(() => ui.setView("departments"))}
+              />
+              <PaletteAction
+                icon={<ListTodo />}
+                label="Assign Task to Department"
+                keywords={["assign task", "task assignment", "department", "company"]}
+                onSelect={() => run(() => ui.setView("departments"))}
+              />
+              <PaletteAction
+                icon={<FolderGit2 />}
+                label="Browse GitHub Repos"
+                keywords={["github", "repos", "repositories", "browse", "clone", "company"]}
+                onSelect={() => run(() => ui.setView("departments"))}
+              />
+              <PaletteAction
+                icon={<Wrench />}
+                label="Configure Department Tools"
+                keywords={["tools", "mcp", "configure department", "department tools", "company"]}
+                onSelect={() => run(() => ui.setView("departments"))}
               />
             </Command.Group>
 

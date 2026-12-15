@@ -1612,3 +1612,283 @@ export interface TriggerWebhookInfo {
   secret: string;
   auth: TriggerWebhookAuth;
 }
+
+// ---- Agent Company (departments, tasks, approvals, shared context, MCP) ----
+// Mirrors crates/kvistcode-core/src/model.rs (Agent Company section). Hand-written:
+// this codebase has no specta/generate-types step.
+
+export type DepartmentType = "default" | "custom";
+export type DepartmentStatus = "active" | "paused" | "archived";
+export type MemberRole = "lead" | "senior" | "junior" | "specialist" | "reviewer";
+export type MemberStatus = "idle" | "working" | "blocked" | "awaiting_review" | "offline";
+export type TaskSource = "boss_direct" | "github_issue" | "github_pr" | "scheduled" | "webhook";
+export type TaskPriority = "critical" | "high" | "medium" | "low";
+export type TaskStatus =
+  | "queued"
+  | "breaking_down"
+  | "in_progress"
+  | "awaiting_approval"
+  | "approved"
+  | "denied"
+  | "redirected"
+  | "completed";
+export type SubTaskStatus =
+  | "pending"
+  | "assigned"
+  | "in_progress"
+  | "blocked"
+  | "completed"
+  | "handed_off";
+export type ApprovalStatus = "pending" | "approved" | "denied" | "redirected" | "auto_approved";
+export type ApprovalDecision = "approve" | "deny" | "redirect";
+export type ApprovalAction = "auto_approve" | "require_review" | "notify_only";
+export type ContextMessageType = "chat" | "decision" | "handoff" | "approval" | "system";
+export type ContextReferenceType = "file" | "task" | "pr" | "issue" | "commit" | "url" | "symbol";
+export type KnowledgeType = "decision" | "pattern" | "convention" | "reference";
+
+export interface MemberPermissions {
+  canAssignTasks: boolean;
+  canModifyContext: boolean;
+  canSpawnHelpers: boolean;
+  canRequestTools: boolean;
+  canApproveHandoffs: boolean;
+  maxParallelTasks: number;
+}
+
+export interface ApprovalRule {
+  condition: string;
+  action: ApprovalAction;
+}
+
+export interface DepartmentConfig {
+  maxMembers: number;
+  minMembers: number;
+  agentRoles: MemberRole[];
+  allowedTools: string[];
+  blockedTools: string[];
+  mcpServers: string[];
+  autoAssignLead: boolean;
+  requireApproval: boolean;
+  approvalRules: ApprovalRule[];
+  contextRetentionDays: number;
+  contextMaxTokens: number;
+  githubRepos: string[];
+  githubLabels: string[];
+}
+
+export interface DepartmentMember {
+  id: string;
+  departmentId: string;
+  agentId: string;
+  role: MemberRole;
+  permissions: MemberPermissions;
+  currentTaskId: string | null;
+  status: MemberStatus;
+  tasksCompleted: number;
+  avgCompletionTimeMs: number;
+  approvalRate: number;
+  personalContextTokens: number;
+  sharedContextReadAt: number;
+  joinedAt: number;
+  updatedAt: number;
+}
+
+export interface Department {
+  id: string;
+  projectId: string;
+  name: string;
+  slug: string;
+  description: string;
+  type: DepartmentType;
+  color: string;
+  icon: string;
+  config: DepartmentConfig;
+  status: DepartmentStatus;
+  leadAgentId: string | null;
+  members: DepartmentMember[];
+  memberCount: number;
+  createdAt: number;
+  updatedAt: number;
+  createdBy: string;
+}
+
+export interface CreateDepartment {
+  projectId: string;
+  name: string;
+  slug: string;
+  description: string;
+  type: DepartmentType;
+  color: string;
+  icon: string;
+  config: DepartmentConfig;
+  createdBy: string;
+}
+
+export interface UpdateDepartment {
+  name?: string | null;
+  description?: string | null;
+  color?: string | null;
+  icon?: string | null;
+  config?: DepartmentConfig | null;
+  status?: DepartmentStatus | null;
+  leadAgentId?: string | null;
+}
+
+export interface AddMember {
+  departmentId: string;
+  agentId: string;
+  role: MemberRole;
+  permissions: MemberPermissions;
+}
+
+export interface Artifact {
+  type: string;
+  path: string | null;
+  content: string | null;
+  url: string | null;
+  metadata: unknown;
+}
+
+export interface AddSubTask {
+  title: string;
+  description: string;
+  assignedTo?: string | null;
+  dependsOn?: string[];
+  blocks?: string[];
+}
+
+export interface CreateTask {
+  projectId: string;
+  departmentId: string;
+  source: TaskSource;
+  sourceRef: string | null;
+  title: string;
+  description: string;
+  priority: TaskPriority;
+  labels: string[];
+  parentTaskId: string | null;
+  assignedBy: string;
+  leadAgentId: string | null;
+  assignedMembers: string[];
+  contextSnapshotId: string | null;
+  requiredContext: string[];
+  dueAt: number | null;
+  estimatedTokens: number;
+  estimatedDurationMs: number;
+}
+
+export interface SubTask {
+  id: string;
+  parentTaskId: string;
+  departmentId: string;
+  title: string;
+  description: string;
+  assignedTo: string | null;
+  status: SubTaskStatus;
+  dependsOn: string[];
+  blocks: string[];
+  handoffFrom: string | null;
+  handoffSummary: string | null;
+  outputSummary: string | null;
+  outputArtifacts: Artifact[];
+  createdAt: number;
+  startedAt: number | null;
+  completedAt: number | null;
+}
+
+export interface TaskAssignment {
+  id: string;
+  projectId: string;
+  departmentId: string;
+  source: TaskSource;
+  sourceRef: string | null;
+  title: string;
+  description: string;
+  priority: TaskPriority;
+  labels: string[];
+  status: TaskStatus;
+  parentTaskId: string | null;
+  subTasks: SubTask[];
+  assignedBy: string;
+  leadAgentId: string | null;
+  assignedMembers: string[];
+  contextSnapshotId: string | null;
+  requiredContext: string[];
+  createdAt: number;
+  startedAt: number | null;
+  completedAt: number | null;
+  dueAt: number | null;
+  approvalRequestId: string | null;
+  approvalStatus: ApprovalStatus;
+  approvalFeedback: string | null;
+  estimatedTokens: number;
+  actualTokens: number;
+  estimatedDurationMs: number;
+  actualDurationMs: number;
+}
+
+export interface ApprovalRequest {
+  id: string;
+  taskId: string;
+  departmentId: string;
+  title: string;
+  summary: string;
+  diff: string | null;
+  artifacts: Artifact[];
+  status: ApprovalStatus;
+  decision: ApprovalDecision | null;
+  feedback: string | null;
+  requestedAt: number;
+  decidedAt: number | null;
+  decidedBy: string | null;
+  autoApproveRules: ApprovalRule[];
+}
+
+export interface ContextReference {
+  type: ContextReferenceType;
+  id: string;
+  label: string;
+}
+
+export interface ContextMessage {
+  id: string;
+  departmentId: string;
+  authorId: string;
+  type: ContextMessageType;
+  content: string;
+  references: ContextReference[];
+  metadata: unknown;
+  createdAt: number;
+}
+
+export interface ContextKnowledge {
+  id: string;
+  departmentId: string;
+  type: KnowledgeType;
+  title: string;
+  content: string;
+  sourceMessageId: string | null;
+  tags: string[];
+  confidence: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface DepartmentMCPServer {
+  id: string;
+  departmentId: string;
+  mcpServerId: string;
+  enabled: boolean;
+  toolOverrides: unknown;
+  createdAt: number;
+}
+
+export interface HandoffRecord {
+  id: string;
+  subtaskId: string;
+  fromMemberId: string;
+  toMemberId: string;
+  summary: string;
+  artifacts: Artifact[];
+  createdAt: number;
+}

@@ -1,4 +1,15 @@
-import { CalendarClock, ChartColumn, Columns3, LayoutGrid, MessagesSquare, Settings, Users } from "lucide-react";
+import {
+  Building2,
+  CalendarClock,
+  ChartColumn,
+  ClipboardCheck,
+  Columns3,
+  LayoutGrid,
+  MessagesSquare,
+  Network,
+  Settings,
+  Users,
+} from "lucide-react";
 import { m } from "motion/react";
 import type { ComponentType } from "react";
 import { useTriageCount } from "./triage/useTriage";
@@ -23,6 +34,9 @@ export const RAIL_TOP: RailItem[] = [
   { view: "mission", label: "Mission Control", short: "Mission", icon: LayoutGrid, shortcut: [modKey, "⇧", "M"] },
   { view: "compare", label: "Compare", icon: Columns3 },
   { view: "schedules", label: "Schedules", icon: CalendarClock },
+  { view: "company", label: "Company", icon: Building2 },
+  { view: "departments", label: "Departments", short: "Depts", icon: Network },
+  { view: "approvals", label: "Approvals", short: "Approvals", icon: ClipboardCheck },
   { view: "usage", label: "Usage", icon: ChartColumn },
   { view: "accounts", label: "Accounts", icon: Users },
 ];

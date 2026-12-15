@@ -1,6 +1,7 @@
 //! Domain types shared with the UI. Mirrors apps/desktop/src/lib/types.ts.
 
 use serde::{Deserialize, Serialize};
+use serde_json;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1085,6 +1086,67 @@ pub enum KvistcodeEvent {
     /// A non-interrupting `/btw` side-chat question started, streamed text, or finished.
     SideChatUpdated {
         entry: SideChatEntry,
+    },
+    DepartmentCreated {
+        department: Department,
+    },
+    DepartmentUpdated {
+        department: Department,
+    },
+    DepartmentArchived {
+        department_id: String,
+    },
+    MemberAdded {
+        member: DepartmentMember,
+    },
+    MemberRemoved {
+        member_id: String,
+        department_id: String,
+    },
+    MemberRoleChanged {
+        member_id: String,
+        role: MemberRole,
+    },
+    MemberStatusChanged {
+        member_id: String,
+        status: MemberStatus,
+    },
+    TaskAssigned {
+        task: TaskAssignment,
+    },
+    TaskBreakdownCompleted {
+        task_id: String,
+        subtasks: Vec<SubTask>,
+    },
+    SubTaskStarted {
+        subtask_id: String,
+        member_id: String,
+        session_id: String,
+    },
+    SubTaskCompleted {
+        subtask: SubTask,
+    },
+    ApprovalRequested {
+        approval: ApprovalRequest,
+    },
+    ApprovalDecided {
+        approval_id: String,
+        decision: ApprovalDecision,
+    },
+    ContextMessageAdded {
+        department_id: String,
+        author_id: String,
+        message_type: ContextMessageType,
+        content: String,
+    },
+    DepartmentMCPChanged {
+        department_id: String,
+        server_id: String,
+        enabled: bool,
+    },
+    TaskError {
+        task_id: String,
+        error: String,
     },
 }
 
@@ -2249,6 +2311,680 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+// ==================== Agent Company Types ====================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DepartmentType {
+    Default,
+    Custom,
+}
+
+impl DepartmentType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DepartmentType::Default => "default",
+            DepartmentType::Custom => "custom",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DepartmentStatus {
+    Active,
+    Paused,
+    Archived,
+}
+
+impl DepartmentStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DepartmentStatus::Active => "active",
+            DepartmentStatus::Paused => "paused",
+            DepartmentStatus::Archived => "archived",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemberRole {
+    Lead,
+    Senior,
+    Junior,
+    Specialist,
+    Reviewer,
+}
+
+impl MemberRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MemberRole::Lead => "lead",
+            MemberRole::Senior => "senior",
+            MemberRole::Junior => "junior",
+            MemberRole::Specialist => "specialist",
+            MemberRole::Reviewer => "reviewer",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemberStatus {
+    Idle,
+    Working,
+    Blocked,
+    AwaitingReview,
+    Offline,
+}
+
+impl MemberStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MemberStatus::Idle => "idle",
+            MemberStatus::Working => "working",
+            MemberStatus::Blocked => "blocked",
+            MemberStatus::AwaitingReview => "awaiting_review",
+            MemberStatus::Offline => "offline",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberPermissions {
+    #[serde(default)]
+    pub can_assign_tasks: bool,
+    #[serde(default)]
+    pub can_modify_context: bool,
+    #[serde(default)]
+    pub can_spawn_helpers: bool,
+    #[serde(default)]
+    pub can_request_tools: bool,
+    #[serde(default)]
+    pub can_approve_handoffs: bool,
+    #[serde(default)]
+    pub max_parallel_tasks: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskSource {
+    BossDirect,
+    GitHubIssue,
+    GitHubPR,
+    Scheduled,
+    Webhook,
+}
+
+impl TaskSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TaskSource::BossDirect => "boss_direct",
+            TaskSource::GitHubIssue => "github_issue",
+            TaskSource::GitHubPR => "github_pr",
+            TaskSource::Scheduled => "scheduled",
+            TaskSource::Webhook => "webhook",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskPriority {
+    Critical,
+    High,
+    Medium,
+    Low,
+}
+
+impl TaskPriority {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TaskPriority::Critical => "critical",
+            TaskPriority::High => "high",
+            TaskPriority::Medium => "medium",
+            TaskPriority::Low => "low",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStatus {
+    Queued,
+    BreakingDown,
+    InProgress,
+    AwaitingApproval,
+    Approved,
+    Denied,
+    Redirected,
+    Completed,
+}
+
+impl TaskStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TaskStatus::Queued => "queued",
+            TaskStatus::BreakingDown => "breaking_down",
+            TaskStatus::InProgress => "in_progress",
+            TaskStatus::AwaitingApproval => "awaiting_approval",
+            TaskStatus::Approved => "approved",
+            TaskStatus::Denied => "denied",
+            TaskStatus::Redirected => "redirected",
+            TaskStatus::Completed => "completed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubTaskStatus {
+    Pending,
+    Assigned,
+    InProgress,
+    Blocked,
+    Completed,
+    HandedOff,
+}
+
+impl SubTaskStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SubTaskStatus::Pending => "pending",
+            SubTaskStatus::Assigned => "assigned",
+            SubTaskStatus::InProgress => "in_progress",
+            SubTaskStatus::Blocked => "blocked",
+            SubTaskStatus::Completed => "completed",
+            SubTaskStatus::HandedOff => "handed_off",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalStatus {
+    Pending,
+    Approved,
+    Denied,
+    Redirected,
+    AutoApproved,
+}
+
+impl ApprovalStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ApprovalStatus::Pending => "pending",
+            ApprovalStatus::Approved => "approved",
+            ApprovalStatus::Denied => "denied",
+            ApprovalStatus::Redirected => "redirected",
+            ApprovalStatus::AutoApproved => "auto_approved",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalDecision {
+    Approve,
+    Deny,
+    Redirect,
+}
+
+impl ApprovalDecision {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ApprovalDecision::Approve => "approve",
+            ApprovalDecision::Deny => "deny",
+            ApprovalDecision::Redirect => "redirect",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalRule {
+    pub condition: String,
+    pub action: ApprovalAction,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalAction {
+    AutoApprove,
+    RequireReview,
+    NotifyOnly,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DepartmentConfig {
+    #[serde(default = "default_max_members")]
+    pub max_members: u32,
+    #[serde(default = "default_min_members")]
+    pub min_members: u32,
+    #[serde(default)]
+    pub agent_roles: Vec<MemberRole>,
+    #[serde(default)]
+    pub allowed_tools: Vec<String>,
+    #[serde(default)]
+    pub blocked_tools: Vec<String>,
+    #[serde(default)]
+    pub mcp_servers: Vec<String>,
+    #[serde(default = "default_true")]
+    pub auto_assign_lead: bool,
+    #[serde(default = "default_true")]
+    pub require_approval: bool,
+    #[serde(default)]
+    pub approval_rules: Vec<ApprovalRule>,
+    #[serde(default = "default_context_retention_days")]
+    pub context_retention_days: u32,
+    #[serde(default = "default_context_max_tokens")]
+    pub context_max_tokens: u64,
+    #[serde(default)]
+    pub github_repos: Vec<String>,
+    #[serde(default)]
+    pub github_labels: Vec<String>,
+}
+
+fn default_max_members() -> u32 {
+    4
+}
+fn default_min_members() -> u32 {
+    2
+}
+fn default_context_retention_days() -> u32 {
+    30
+}
+fn default_context_max_tokens() -> u64 {
+    2_000_000
+}
+
+impl Default for DepartmentConfig {
+    fn default() -> Self {
+        Self {
+            max_members: default_max_members(),
+            min_members: default_min_members(),
+            agent_roles: vec![
+                MemberRole::Lead,
+                MemberRole::Senior,
+                MemberRole::Junior,
+                MemberRole::Junior,
+            ],
+            allowed_tools: Vec::new(),
+            blocked_tools: Vec::new(),
+            mcp_servers: Vec::new(),
+            auto_assign_lead: true,
+            require_approval: true,
+            approval_rules: Vec::new(),
+            context_retention_days: default_context_retention_days(),
+            context_max_tokens: default_context_max_tokens(),
+            github_repos: Vec::new(),
+            github_labels: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Department {
+    pub id: String,
+    pub project_id: String,
+    pub name: String,
+    pub slug: String,
+    pub description: String,
+    #[serde(rename = "type")]
+    pub type_: DepartmentType,
+    pub color: String,
+    pub icon: String,
+    pub config: DepartmentConfig,
+    pub status: DepartmentStatus,
+    pub lead_agent_id: Option<String>,
+    #[serde(default)]
+    pub members: Vec<DepartmentMember>,
+    #[serde(default)]
+    pub member_count: u32,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub created_by: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DepartmentMember {
+    pub id: String,
+    pub department_id: String,
+    pub agent_id: String,
+    pub role: MemberRole,
+    pub permissions: MemberPermissions,
+    pub current_task_id: Option<String>,
+    pub status: MemberStatus,
+    #[serde(default)]
+    pub tasks_completed: u64,
+    #[serde(default)]
+    pub avg_completion_time_ms: u64,
+    #[serde(default = "default_approval_rate")]
+    pub approval_rate: f64,
+    #[serde(default)]
+    pub personal_context_tokens: u64,
+    #[serde(default)]
+    pub shared_context_read_at: i64,
+    pub joined_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateDepartment {
+    pub project_id: String,
+    pub name: String,
+    pub slug: String,
+    pub description: String,
+    #[serde(rename = "type")]
+    pub type_: DepartmentType,
+    pub color: String,
+    pub icon: String,
+    pub config: DepartmentConfig,
+    pub created_by: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateDepartment {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub color: Option<String>,
+    pub icon: Option<String>,
+    pub config: Option<DepartmentConfig>,
+    pub status: Option<DepartmentStatus>,
+    pub lead_agent_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddMember {
+    pub department_id: String,
+    pub agent_id: String,
+    pub role: MemberRole,
+    pub permissions: MemberPermissions,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddSubTask {
+    pub title: String,
+    pub description: String,
+    pub assigned_to: Option<String>,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    #[serde(default)]
+    pub blocks: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateTask {
+    pub project_id: String,
+    pub department_id: String,
+    pub source: TaskSource,
+    pub source_ref: Option<String>,
+    pub title: String,
+    pub description: String,
+    pub priority: TaskPriority,
+    pub labels: Vec<String>,
+    pub parent_task_id: Option<String>,
+    pub assigned_by: String,
+    pub lead_agent_id: Option<String>,
+    pub assigned_members: Vec<String>,
+    pub context_snapshot_id: Option<String>,
+    pub required_context: Vec<String>,
+    pub due_at: Option<i64>,
+    pub estimated_tokens: u64,
+    pub estimated_duration_ms: u64,
+}
+
+fn default_approval_rate() -> f64 {
+    1.0
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskAssignment {
+    pub id: String,
+    pub project_id: String,
+    pub department_id: String,
+    pub source: TaskSource,
+    pub source_ref: Option<String>,
+    pub title: String,
+    pub description: String,
+    pub priority: TaskPriority,
+    pub labels: Vec<String>,
+    pub status: TaskStatus,
+    pub parent_task_id: Option<String>,
+    #[serde(default)]
+    pub sub_tasks: Vec<SubTask>,
+    pub assigned_by: String,
+    pub lead_agent_id: Option<String>,
+    #[serde(default)]
+    pub assigned_members: Vec<String>,
+    pub context_snapshot_id: Option<String>,
+    #[serde(default)]
+    pub required_context: Vec<String>,
+    pub created_at: i64,
+    pub started_at: Option<i64>,
+    pub completed_at: Option<i64>,
+    pub due_at: Option<i64>,
+    pub approval_request_id: Option<String>,
+    pub approval_status: ApprovalStatus,
+    pub approval_feedback: Option<String>,
+    #[serde(default)]
+    pub estimated_tokens: u64,
+    #[serde(default)]
+    pub actual_tokens: u64,
+    #[serde(default)]
+    pub estimated_duration_ms: u64,
+    #[serde(default)]
+    pub actual_duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubTask {
+    pub id: String,
+    pub parent_task_id: String,
+    pub department_id: String,
+    pub title: String,
+    pub description: String,
+    pub assigned_to: Option<String>,
+    pub status: SubTaskStatus,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    #[serde(default)]
+    pub blocks: Vec<String>,
+    pub handoff_from: Option<String>,
+    pub handoff_summary: Option<String>,
+    pub output_summary: Option<String>,
+    #[serde(default)]
+    pub output_artifacts: Vec<Artifact>,
+    pub created_at: i64,
+    pub started_at: Option<i64>,
+    pub completed_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Artifact {
+    #[serde(rename = "type")]
+    pub type_: String,
+    pub path: Option<String>,
+    pub content: Option<String>,
+    pub url: Option<String>,
+    #[serde(default)]
+    pub metadata: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalRequest {
+    pub id: String,
+    pub task_id: String,
+    pub department_id: String,
+    pub title: String,
+    pub summary: String,
+    pub diff: Option<String>,
+    #[serde(default)]
+    pub artifacts: Vec<Artifact>,
+    pub status: ApprovalStatus,
+    pub decision: Option<ApprovalDecision>,
+    pub feedback: Option<String>,
+    pub requested_at: i64,
+    pub decided_at: Option<i64>,
+    pub decided_by: Option<String>,
+    #[serde(default)]
+    pub auto_approve_rules: Vec<ApprovalRule>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextMessageType {
+    Chat,
+    Decision,
+    Handoff,
+    Approval,
+    System,
+}
+
+impl ContextMessageType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ContextMessageType::Chat => "chat",
+            ContextMessageType::Decision => "decision",
+            ContextMessageType::Handoff => "handoff",
+            ContextMessageType::Approval => "approval",
+            ContextMessageType::System => "system",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextReferenceType {
+    File,
+    Task,
+    PR,
+    Issue,
+    Commit,
+    Url,
+    Symbol,
+}
+
+impl ContextReferenceType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ContextReferenceType::File => "file",
+            ContextReferenceType::Task => "task",
+            ContextReferenceType::PR => "pr",
+            ContextReferenceType::Issue => "issue",
+            ContextReferenceType::Commit => "commit",
+            ContextReferenceType::Url => "url",
+            ContextReferenceType::Symbol => "symbol",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextReference {
+    #[serde(rename = "type")]
+    pub type_: ContextReferenceType,
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextMessage {
+    pub id: String,
+    pub department_id: String,
+    pub author_id: String,
+    #[serde(rename = "type")]
+    pub message_type: ContextMessageType,
+    pub content: String,
+    #[serde(default)]
+    pub references: Vec<ContextReference>,
+    #[serde(default)]
+    pub metadata: serde_json::Value,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KnowledgeType {
+    Decision,
+    Pattern,
+    Convention,
+    Reference,
+}
+
+impl KnowledgeType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            KnowledgeType::Decision => "decision",
+            KnowledgeType::Pattern => "pattern",
+            KnowledgeType::Convention => "convention",
+            KnowledgeType::Reference => "reference",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextKnowledge {
+    pub id: String,
+    pub department_id: String,
+    #[serde(rename = "type")]
+    pub type_: KnowledgeType,
+    pub title: String,
+    pub content: String,
+    pub source_message_id: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default = "default_confidence")]
+    pub confidence: f64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+fn default_confidence() -> f64 {
+    1.0
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DepartmentMCPServer {
+    pub id: String,
+    pub department_id: String,
+    pub mcp_server_id: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub tool_overrides: serde_json::Value,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HandoffRecord {
+    pub id: String,
+    pub subtask_id: String,
+    pub from_member_id: String,
+    pub to_member_id: String,
+    pub summary: String,
+    #[serde(default)]
+    pub artifacts: Vec<Artifact>,
+    pub created_at: i64,
+}
 #[cfg(test)]
 mod sound_settings_tests {
     use super::*;

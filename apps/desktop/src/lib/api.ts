@@ -83,6 +83,24 @@ import type {
   TriggersView,
   TriggerWebhookInfo,
   TriggerWebhookStatus,
+  AddMember,
+  AddSubTask,
+  ApprovalDecision,
+  ApprovalRequest,
+  ContextMessage,
+  ContextMessageType,
+  CreateDepartment,
+  CreateTask,
+  Department,
+  DepartmentMCPServer,
+  DepartmentMember,
+  DepartmentStatus,
+  MemberRole,
+  SubTask,
+  TaskAssignment,
+  TaskPriority,
+  TaskStatus,
+  UpdateDepartment,
 } from "./types";
 import type {
   InstructionDoc,
@@ -578,6 +596,95 @@ const tauriApi = {
   // local MCP server
   localMcpStatus: () => invoke<LocalMcpStatus>("local_mcp_status"),
   localMcpRotateToken: () => invoke<LocalMcpStatus>("local_mcp_rotate_token"),
+
+  // Agent Company: departments
+  createDepartment: (req: CreateDepartment) => invoke<Department>("create_department", { req }),
+  getDepartment: (departmentId: string) => invoke<Department>("get_department", { departmentId }),
+  listDepartments: (projectId: string) => invoke<Department[]>("list_departments", { projectId }),
+  updateDepartment: (departmentId: string, input: UpdateDepartment) =>
+    invoke<Department>("update_department", { departmentId, input }),
+  archiveDepartment: (departmentId: string) => invoke<void>("archive_department", { departmentId }),
+  setDepartmentStatus: (departmentId: string, status: DepartmentStatus) =>
+    invoke<Department>("set_department_status", { departmentId, status }),
+  addDepartmentMember: (req: AddMember) => invoke<DepartmentMember>("add_department_member", { req }),
+  removeDepartmentMember: (memberId: string) => invoke<void>("remove_department_member", { memberId }),
+  updateMemberRole: (memberId: string, role: MemberRole) =>
+    invoke<DepartmentMember>("update_member_role", { memberId, role }),
+  getDepartmentMembers: (departmentId: string) =>
+    invoke<DepartmentMember[]>("get_department_members", { departmentId }),
+
+  // Agent Company: tasks
+  assignTaskToDepartment: (req: CreateTask) => invoke<TaskAssignment>("assign_task_to_department", { req }),
+  getTaskAssignment: (taskId: string) => invoke<TaskAssignment | null>("get_task_assignment", { taskId }),
+  listTaskAssignments: (departmentId: string) =>
+    invoke<TaskAssignment[]>("list_task_assignments", { departmentId }),
+  updateTaskStatus: (taskId: string, status: TaskStatus) =>
+    invoke<TaskAssignment>("update_task_status", { taskId, status }),
+  triggerTaskBreakdown: (taskId: string, subtasks: AddSubTask[]) =>
+    invoke<TaskAssignment>("trigger_task_breakdown", { taskId, subtasks }),
+  reassignSubtask: (subtaskId: string, memberId: string) =>
+    invoke<SubTask>("reassign_subtask", { subtaskId, memberId }),
+  completeSubtask: (subtaskId: string, outputSummary?: string | null) =>
+    invoke<SubTask>("complete_subtask", { subtaskId, outputSummary: outputSummary ?? null }),
+
+  // Agent Company: approvals
+  requestApproval: (taskId: string) => invoke<ApprovalRequest>("request_approval", { taskId }),
+  listPendingApprovals: (departmentId?: string | null) =>
+    invoke<ApprovalRequest[]>("list_pending_approvals", { departmentId: departmentId ?? null }),
+  decideApproval: (
+    approvalId: string,
+    decision: ApprovalDecision,
+    feedback?: string | null,
+    redirectDepartmentId?: string | null,
+  ) =>
+    invoke<TaskAssignment>("decide_approval", {
+      approvalId,
+      decision,
+      feedback: feedback ?? null,
+      redirectDepartmentId: redirectDepartmentId ?? null,
+    }),
+  /** Sends an approval back for changes (a denial with `feedback` attached). */
+  requestChanges: (approvalId: string, feedback: string) =>
+    invoke<TaskAssignment>("request_changes", { approvalId, feedback }),
+
+  // Agent Company: shared context
+  getDepartmentContext: (departmentId: string, limit?: number | null) =>
+    invoke<ContextMessage[]>("get_department_context", { departmentId, limit: limit ?? null }),
+  addContextMessage: (departmentId: string, authorId: string, messageType: ContextMessageType, content: string) =>
+    invoke<ContextMessage>("add_context_message", { departmentId, authorId, messageType, content }),
+  syncDepartmentContext: (departmentId: string, lastN?: number | null) =>
+    invoke<ContextMessage[]>("sync_department_context", { departmentId, lastN: lastN ?? null }),
+
+  // Agent Company: department MCP servers
+  listDepartmentMcpServers: (departmentId: string) =>
+    invoke<DepartmentMCPServer[]>("list_department_mcp_servers", { departmentId }),
+  toggleDepartmentMcpServer: (departmentId: string, mcpServerId: string, enabled: boolean) =>
+    invoke<DepartmentMCPServer>("toggle_department_mcp_server", { departmentId, mcpServerId, enabled }),
+  setDepartmentToolOverride: (departmentId: string, mcpServerId: string, toolName: string, enabled: boolean) =>
+    invoke<DepartmentMCPServer>("set_department_tool_override", {
+      departmentId,
+      mcpServerId,
+      toolName,
+      enabled,
+    }),
+
+  // Agent Company: GitHub
+  githubBrowseRepos: (org?: string | null, limit?: number | null) =>
+    invoke<Record<string, unknown>[]>("github_browse_repos", { org: org ?? null, limit: limit ?? null }),
+  githubCloneRepo: (projectId: string, repo: string, departmentId?: string | null) =>
+    invoke<Record<string, unknown>>("github_clone_repo", {
+      projectId,
+      repo,
+      departmentId: departmentId ?? null,
+    }),
+  githubImportIssue: (
+    projectId: string,
+    repo: string,
+    issueNumber: number,
+    departmentId: string,
+    priority: TaskPriority,
+  ) =>
+    invoke<TaskAssignment>("github_import_issue", { projectId, repo, issueNumber, departmentId, priority }),
 
   // updates
   checkForUpdate: () => invoke<UpdateInfo | null>("check_for_update"),

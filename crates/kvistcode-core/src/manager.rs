@@ -3970,6 +3970,1097 @@ impl Core {
             }
         });
     }
+    // ==================== Agent Company: Department Management ====================
+
+    /// Creates a new department in the project.
+    pub async fn create_department(
+        &self,
+        project_id: String,
+        input: CreateDepartment,
+    ) -> Result<Department> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let now = now_ms();
+        let data = serde_json::to_string(&input.config)?;
+
+        self.inner.db.put_department(
+            &id,
+            &project_id,
+            &data,
+            "active",
+            None,
+            now,
+            now,
+            &input.created_by,
+        )?;
+
+        let dept = Department {
+            id: id.clone(),
+            project_id: project_id.clone(),
+            name: input.name,
+            slug: input.slug,
+            description: input.description,
+            type_: input.type_,
+            color: input.color,
+            icon: input.icon,
+            config: input.config,
+            status: DepartmentStatus::Active,
+            lead_agent_id: None,
+            members: Vec::new(),
+            member_count: 0,
+            created_at: now,
+            updated_at: now,
+            created_by: input.created_by,
+        };
+
+        self.emit(KvistcodeEvent::DepartmentCreated {
+            department: dept.clone(),
+        });
+        Ok(dept)
+    }
+
+    /// Gets a department by ID.
+    pub async fn get_department(&self, id: &str) -> Result<Department> {
+        let data = self
+            .inner
+            .db
+            .get_department(id)?
+            .ok_or_else(|| anyhow!("Department not found"))?;
+        let mut dept: Department = serde_json::from_str(&data)?;
+        // Load members
+        let members_data = self.inner.db.list_department_members(&dept.id)?;
+        dept.members = members_data
+            .into_iter()
+            .filter_map(|d| serde_json::from_str(&d).ok())
+            .collect();
+        Ok(dept)
+    }
+
+    /// Lists departments for a project.
+    pub async fn list_departments(&self, project_id: &str) -> Result<Vec<Department>> {
+        let data_list = self.inner.db.list_departments(project_id)?;
+        let mut departments = Vec::new();
+        for data in data_list {
+            if let Ok(mut dept) = serde_json::from_str::<Department>(&data) {
+                // Load member count for each department
+                let members_data = self.inner.db.list_department_members(&dept.id)?;
+                dept.member_count = members_data.len() as u32;
+                departments.push(dept);
+            }
+        }
+        Ok(departments)
+    }
+
+    /// Updates a department's configuration.
+    pub async fn update_department(&self, id: &str, input: UpdateDepartment) -> Result<Department> {
+        let now = now_ms();
+        let mut dept = self.get_department(id).await?;
+
+        if let Some(name) = input.name {
+            dept.name = name;
+        }
+        if let Some(description) = input.description {
+            dept.description = description;
+        }
+        if let Some(color) = input.color {
+            dept.color = color;
+        }
+        if let Some(icon) = input.icon {
+            dept.icon = icon;
+        }
+        if let Some(config) = input.config {
+            dept.config = config;
+        }
+        if let Some(status) = input.status {
+            dept.status = status;
+            self.inner
+                .db
+                .update_department_status(id, status.as_str())?;
+        }
+        if let Some(lead_agent_id) = input.lead_agent_id {
+            dept.lead_agent_id = Some(lead_agent_id.clone());
+            self.inner
+                .db
+                .update_department_lead(id, Some(&lead_agent_id))?;
+        }
+
+        dept.updated_at = now;
+        let data = serde_json::to_string(&dept.config)?;
+        self.inner.db.put_department(
+            id,
+            &dept.project_id,
+            &data,
+            dept.status.as_str(),
+            dept.lead_agent_id.as_deref(),
+            dept.created_at,
+            now,
+            &dept.created_by,
+        )?;
+
+        self.emit(KvistcodeEvent::DepartmentUpdated {
+            department: dept.clone(),
+        });
+        Ok(dept)
+    }
+
+    /// Archives a department (soft delete).
+    pub async fn archive_department(&self, id: &str) -> Result<()> {
+        self.inner.db.archive_department(id)?;
+        self.emit(KvistcodeEvent::DepartmentArchived {
+            department_id: id.into(),
+        });
+        Ok(())
+    }
+
+    /// Adds a member to a department.
+    pub async fn add_department_member(&self, input: AddMember) -> Result<DepartmentMember> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let now = now_ms();
+        let data = serde_json::to_string(&input.permissions)?;
+
+        self.inner.db.put_department_member(
+            &id,
+            &input.department_id,
+            &input.agent_id,
+            &data,
+            "idle",
+            None,
+            now,
+            now,
+        )?;
+
+        let member = DepartmentMember {
+            id: id.clone(),
+            department_id: input.department_id.clone(),
+            agent_id: input.agent_id.clone(),
+            role: input.role,
+            permissions: input.permissions,
+            current_task_id: None,
+            status: MemberStatus::Idle,
+            tasks_completed: 0,
+            avg_completion_time_ms: 0,
+            approval_rate: 1.0,
+            personal_context_tokens: 0,
+            shared_context_read_at: 0,
+            joined_at: now,
+            updated_at: now,
+        };
+
+        // If lead not set and this is lead role, assign as lead
+        if member.role == MemberRole::Lead {
+            let dept = self.get_department(&input.department_id).await?;
+            if dept.lead_agent_id.is_none() {
+                self.inner
+                    .db
+                    .update_department_lead(&input.department_id, Some(&input.agent_id))?;
+            }
+        }
+
+        self.emit(KvistcodeEvent::MemberAdded {
+            member: member.clone(),
+        });
+        Ok(member)
+    }
+
+    /// Removes a member from a department.
+    pub async fn remove_department_member(&self, member_id: &str) -> Result<()> {
+        // Get member info before deleting
+        let member_data = self
+            .inner
+            .db
+            .get_department_member(member_id)?
+            .ok_or_else(|| anyhow!("Member not found"))?;
+        let member: DepartmentMember = serde_json::from_str(&member_data)?;
+
+        self.inner.db.remove_department_member(member_id)?;
+
+        // If this was the lead, clear lead
+        let dept = self.get_department(&member.department_id).await?;
+        if dept.lead_agent_id.as_deref() == Some(&member.agent_id) {
+            self.inner
+                .db
+                .update_department_lead(&member.department_id, None)?;
+        }
+
+        self.emit(KvistcodeEvent::MemberRemoved {
+            member_id: member_id.into(),
+            department_id: member.department_id,
+        });
+        Ok(())
+    }
+
+    /// Updates a member's role.
+    pub async fn update_member_role(
+        &self,
+        member_id: &str,
+        role: MemberRole,
+    ) -> Result<DepartmentMember> {
+        let member_data = self
+            .inner
+            .db
+            .get_department_member(member_id)?
+            .ok_or_else(|| anyhow!("Member not found"))?;
+        let mut member: DepartmentMember = serde_json::from_str(&member_data)?;
+
+        member.role = role;
+        member.updated_at = now_ms();
+
+        let perms = serde_json::to_string(&member.permissions)?;
+        self.inner.db.put_department_member(
+            &member.id,
+            &member.department_id,
+            &member.agent_id,
+            &perms,
+            member.status.as_str(),
+            member.current_task_id.as_deref(),
+            member.joined_at,
+            member.updated_at,
+        )?;
+
+        self.emit(KvistcodeEvent::MemberRoleChanged {
+            member_id: member_id.into(),
+            role,
+        });
+        Ok(member)
+    }
+
+    /// Updates a member's status.
+    pub async fn update_member_status(
+        &self,
+        member_id: &str,
+        status: MemberStatus,
+    ) -> Result<DepartmentMember> {
+        let member_data = self
+            .inner
+            .db
+            .get_department_member(member_id)?
+            .ok_or_else(|| anyhow!("Member not found"))?;
+        let mut member: DepartmentMember = serde_json::from_str(&member_data)?;
+
+        member.status = status;
+        member.updated_at = now_ms();
+
+        let perms = serde_json::to_string(&member.permissions)?;
+        self.inner.db.put_department_member(
+            &member.id,
+            &member.department_id,
+            &member.agent_id,
+            &perms,
+            member.status.as_str(),
+            member.current_task_id.as_deref(),
+            member.joined_at,
+            member.updated_at,
+        )?;
+
+        self.emit(KvistcodeEvent::MemberStatusChanged {
+            member_id: member_id.into(),
+            status,
+        });
+        Ok(member)
+    }
+
+    /// Updates a member's current task.
+    pub async fn update_member_task(
+        &self,
+        member_id: &str,
+        task_id: Option<String>,
+    ) -> Result<DepartmentMember> {
+        let member_data = self
+            .inner
+            .db
+            .get_department_member(member_id)?
+            .ok_or_else(|| anyhow!("Member not found"))?;
+        let mut member: DepartmentMember = serde_json::from_str(&member_data)?;
+
+        member.current_task_id = task_id;
+        member.updated_at = now_ms();
+
+        let perms = serde_json::to_string(&member.permissions)?;
+        self.inner.db.put_department_member(
+            &member.id,
+            &member.department_id,
+            &member.agent_id,
+            &perms,
+            member.status.as_str(),
+            member.current_task_id.as_deref(),
+            member.joined_at,
+            member.updated_at,
+        )?;
+
+        Ok(member)
+    }
+
+    /// Lists members of a department.
+    pub async fn list_department_members(
+        &self,
+        department_id: &str,
+    ) -> Result<Vec<DepartmentMember>> {
+        let data_list = self.inner.db.list_department_members(department_id)?;
+        let mut members = Vec::new();
+        for data in data_list {
+            if let Ok(member) = serde_json::from_str::<DepartmentMember>(&data) {
+                members.push(member);
+            }
+        }
+        Ok(members)
+    }
+
+    fn department_config(&self, department_id: &str) -> Result<DepartmentConfig> {
+        let data = self
+            .inner
+            .db
+            .get_department(department_id)?
+            .ok_or_else(|| anyhow!("Department not found"))?;
+        if let Ok(dept) = serde_json::from_str::<Department>(&data) {
+            if dept.status != DepartmentStatus::Active {
+                bail!("Department is not active");
+            }
+            return Ok(dept.config);
+        }
+        if let Ok(config) = serde_json::from_str::<DepartmentConfig>(&data) {
+            return Ok(config);
+        }
+        bail!("Department not found")
+    }
+
+    fn persist_task_assignment(&self, task: &TaskAssignment) -> Result<()> {
+        let data = serde_json::to_string(task)?;
+        self.inner.db.put_task(
+            &task.id,
+            &task.project_id,
+            &task.department_id,
+            &data,
+            task.status.as_str(),
+            task.parent_task_id.as_deref(),
+            task.created_at,
+            task.started_at,
+            task.completed_at,
+            task.due_at,
+            task.approval_request_id.as_deref(),
+            Some(task.approval_status.as_str()),
+            now_ms(),
+        )?;
+        Ok(())
+    }
+
+    fn subtasks_of(&self, parent_task_id: &str) -> Result<Vec<SubTask>> {
+        let data_list = self.inner.db.list_subtasks(parent_task_id)?;
+        let mut subtasks = Vec::new();
+        for data in data_list {
+            if let Ok(subtask) = serde_json::from_str::<SubTask>(&data) {
+                subtasks.push(subtask);
+            }
+        }
+        Ok(subtasks)
+    }
+
+    fn load_task_assignment(&self, task_id: &str) -> Result<TaskAssignment> {
+        let data = self
+            .inner
+            .db
+            .get_task(task_id)?
+            .ok_or_else(|| anyhow!("Task not found"))?;
+        let mut task: TaskAssignment = serde_json::from_str(&data)?;
+        task.sub_tasks = self.subtasks_of(task_id)?;
+        Ok(task)
+    }
+
+    fn persist_sub_task(&self, subtask: &SubTask) -> Result<()> {
+        let data = serde_json::to_string(subtask)?;
+        self.inner.db.put_subtask(
+            &subtask.id,
+            &subtask.parent_task_id,
+            &subtask.department_id,
+            &data,
+            subtask.status.as_str(),
+            subtask.assigned_to.as_deref(),
+            subtask.created_at,
+            subtask.started_at,
+            subtask.completed_at,
+            now_ms(),
+        )?;
+        Ok(())
+    }
+
+    fn load_sub_task(&self, subtask_id: &str) -> Result<SubTask> {
+        let data = self
+            .inner
+            .db
+            .get_subtask(subtask_id)?
+            .ok_or_else(|| anyhow!("SubTask not found"))?;
+        Ok(serde_json::from_str(&data)?)
+    }
+
+    fn persist_approval_request(&self, approval: &ApprovalRequest) -> Result<()> {
+        let data = serde_json::to_string(approval)?;
+        self.inner.db.put_approval_request(
+            &approval.id,
+            &approval.task_id,
+            &approval.department_id,
+            &data,
+            approval.status.as_str(),
+            approval.requested_at,
+            approval.decided_at,
+            approval.decided_by.as_deref(),
+        )?;
+        Ok(())
+    }
+
+    fn load_approval_request(&self, approval_id: &str) -> Result<ApprovalRequest> {
+        let data = self
+            .inner
+            .db
+            .get_approval_request(approval_id)?
+            .ok_or_else(|| anyhow!("Approval request not found"))?;
+        Ok(serde_json::from_str(&data)?)
+    }
+
+    /// Assigns a task to a department.
+    pub async fn assign_task_to_department(&self, input: CreateTask) -> Result<TaskAssignment> {
+        self.department_config(&input.department_id)?;
+        let now = now_ms();
+        let task = TaskAssignment {
+            id: uuid::Uuid::new_v4().to_string(),
+            project_id: input.project_id,
+            department_id: input.department_id,
+            source: input.source,
+            source_ref: input.source_ref,
+            title: input.title,
+            description: input.description,
+            priority: input.priority,
+            labels: input.labels,
+            status: TaskStatus::Queued,
+            parent_task_id: input.parent_task_id,
+            sub_tasks: Vec::new(),
+            assigned_by: input.assigned_by,
+            lead_agent_id: input.lead_agent_id,
+            assigned_members: input.assigned_members,
+            context_snapshot_id: input.context_snapshot_id,
+            required_context: input.required_context,
+            created_at: now,
+            started_at: None,
+            completed_at: None,
+            due_at: input.due_at,
+            approval_request_id: None,
+            approval_status: ApprovalStatus::Pending,
+            approval_feedback: None,
+            estimated_tokens: input.estimated_tokens,
+            actual_tokens: 0,
+            estimated_duration_ms: input.estimated_duration_ms,
+            actual_duration_ms: 0,
+        };
+        self.persist_task_assignment(&task)?;
+        self.emit(KvistcodeEvent::TaskAssigned { task: task.clone() });
+        Ok(task)
+    }
+
+    /// Gets a task by ID.
+    pub async fn get_task(&self, task_id: &str) -> Result<Option<TaskAssignment>> {
+        let data = self.inner.db.get_task(task_id)?;
+        let Some(data) = data else {
+            return Ok(None);
+        };
+        let mut task: TaskAssignment = serde_json::from_str(&data)?;
+        task.sub_tasks = self.subtasks_of(task_id)?;
+        Ok(Some(task))
+    }
+
+    /// Lists tasks for a department.
+    pub async fn list_tasks(&self, department_id: &str) -> Result<Vec<TaskAssignment>> {
+        let data_list = self.inner.db.list_tasks(department_id)?;
+        let mut tasks = Vec::new();
+        for data in data_list {
+            if let Ok(task) = serde_json::from_str::<TaskAssignment>(&data) {
+                tasks.push(task);
+            }
+        }
+        Ok(tasks)
+    }
+
+    /// Updates a task's status.
+    pub async fn update_task_status(
+        &self,
+        task_id: &str,
+        status: TaskStatus,
+    ) -> Result<TaskAssignment> {
+        let mut task = self.load_task_assignment(task_id)?;
+        let now = now_ms();
+        task.status = status;
+        if status == TaskStatus::InProgress && task.started_at.is_none() {
+            task.started_at = Some(now);
+        }
+        if status == TaskStatus::Completed {
+            task.completed_at = Some(now);
+        }
+        self.persist_task_assignment(&task)?;
+        Ok(task)
+    }
+
+    /// Breaks a task down into subtasks.
+    pub async fn break_down_task(
+        &self,
+        task_id: &str,
+        subtasks: Vec<AddSubTask>,
+    ) -> Result<TaskAssignment> {
+        let mut task = self.load_task_assignment(task_id)?;
+        let now = now_ms();
+        let mut created = Vec::new();
+        for input in subtasks {
+            let status = if input.assigned_to.is_some() {
+                SubTaskStatus::Assigned
+            } else {
+                SubTaskStatus::Pending
+            };
+            let subtask = SubTask {
+                id: uuid::Uuid::new_v4().to_string(),
+                parent_task_id: task.id.clone(),
+                department_id: task.department_id.clone(),
+                title: input.title,
+                description: input.description,
+                assigned_to: input.assigned_to,
+                status,
+                depends_on: input.depends_on,
+                blocks: input.blocks,
+                handoff_from: None,
+                handoff_summary: None,
+                output_summary: None,
+                output_artifacts: Vec::new(),
+                created_at: now,
+                started_at: None,
+                completed_at: None,
+            };
+            self.persist_sub_task(&subtask)?;
+            created.push(subtask);
+        }
+        task.sub_tasks.extend(created.clone());
+        task.status = TaskStatus::InProgress;
+        if task.started_at.is_none() {
+            task.started_at = Some(now);
+        }
+        self.persist_task_assignment(&task)?;
+        self.emit(KvistcodeEvent::TaskBreakdownCompleted {
+            task_id: task.id.clone(),
+            subtasks: created,
+        });
+        Ok(task)
+    }
+
+    /// Assigns a subtask to a member.
+    pub async fn assign_subtask(&self, subtask_id: &str, member_id: &str) -> Result<SubTask> {
+        let mut subtask = self.load_sub_task(subtask_id)?;
+        if subtask.status == SubTaskStatus::Completed {
+            bail!("SubTask is already completed");
+        }
+        subtask.assigned_to = Some(member_id.to_string());
+        subtask.status = SubTaskStatus::Assigned;
+        self.persist_sub_task(&subtask)?;
+        Ok(subtask)
+    }
+
+    /// Completes a subtask.
+    pub async fn complete_subtask(
+        &self,
+        subtask_id: &str,
+        output_summary: Option<String>,
+    ) -> Result<SubTask> {
+        let mut subtask = self.load_sub_task(subtask_id)?;
+        let now = now_ms();
+        subtask.status = SubTaskStatus::Completed;
+        subtask.completed_at = Some(now);
+        if subtask.started_at.is_none() {
+            subtask.started_at = Some(now);
+        }
+        if output_summary.is_some() {
+            subtask.output_summary = output_summary;
+        }
+        self.persist_sub_task(&subtask)?;
+        self.emit(KvistcodeEvent::SubTaskCompleted {
+            subtask: subtask.clone(),
+        });
+        let siblings = self.subtasks_of(&subtask.parent_task_id)?;
+        if !siblings.is_empty()
+            && siblings
+                .iter()
+                .all(|s| s.status == SubTaskStatus::Completed)
+        {
+            self.request_approval(&subtask.parent_task_id).await?;
+        }
+        Ok(subtask)
+    }
+
+    /// Requests approval for a task.
+    pub async fn request_approval(&self, task_id: &str) -> Result<ApprovalRequest> {
+        let mut task = self.load_task_assignment(task_id)?;
+        let config = self
+            .department_config(&task.department_id)
+            .unwrap_or_default();
+        let now = now_ms();
+        let subtasks = self.subtasks_of(&task.id)?;
+        let mut summary = format!("Task \u{201c}{}\u{201d} is ready for approval.", task.title);
+        for subtask in &subtasks {
+            if let Some(output) = &subtask.output_summary {
+                summary.push_str(&format!("\n- {}: {}", subtask.title, output));
+            }
+        }
+        let artifacts: Vec<Artifact> = subtasks
+            .iter()
+            .flat_map(|s| s.output_artifacts.clone())
+            .collect();
+        let auto_approve = !config.require_approval;
+        let approval_id = task
+            .approval_request_id
+            .clone()
+            .filter(|id| !id.is_empty())
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let approval = ApprovalRequest {
+            id: approval_id,
+            task_id: task.id.clone(),
+            department_id: task.department_id.clone(),
+            title: format!("Approval requested: {}", task.title),
+            summary,
+            diff: None,
+            artifacts,
+            status: if auto_approve {
+                ApprovalStatus::AutoApproved
+            } else {
+                ApprovalStatus::Pending
+            },
+            decision: if auto_approve {
+                Some(ApprovalDecision::Approve)
+            } else {
+                None
+            },
+            feedback: None,
+            requested_at: now,
+            decided_at: if auto_approve { Some(now) } else { None },
+            decided_by: if auto_approve {
+                Some("auto".to_string())
+            } else {
+                None
+            },
+            auto_approve_rules: config.approval_rules.clone(),
+        };
+        self.persist_approval_request(&approval)?;
+        if auto_approve {
+            task.status = TaskStatus::Completed;
+            task.completed_at = Some(now);
+            task.approval_status = ApprovalStatus::AutoApproved;
+        } else {
+            task.status = TaskStatus::AwaitingApproval;
+            task.approval_status = ApprovalStatus::Pending;
+        }
+        task.approval_request_id = Some(approval.id.clone());
+        self.persist_task_assignment(&task)?;
+        self.emit(KvistcodeEvent::ApprovalRequested {
+            approval: approval.clone(),
+        });
+        Ok(approval)
+    }
+
+    /// Records a decision on an approval request.
+    pub async fn decide_approval(
+        &self,
+        approval_id: &str,
+        decision: ApprovalDecision,
+        feedback: Option<String>,
+        redirect_department_id: Option<String>,
+    ) -> Result<TaskAssignment> {
+        let mut approval = self.load_approval_request(approval_id)?;
+        let mut task = self.load_task_assignment(&approval.task_id)?;
+        let now = now_ms();
+        approval.decision = Some(decision);
+        approval.feedback = feedback.clone();
+        approval.decided_at = Some(now);
+        let mut returned = None;
+        match decision {
+            ApprovalDecision::Approve => {
+                approval.status = ApprovalStatus::Approved;
+                task.status = TaskStatus::Completed;
+                task.completed_at = Some(now);
+                task.approval_status = ApprovalStatus::Approved;
+                task.approval_feedback = feedback.clone();
+                self.persist_approval_request(&approval)?;
+                self.persist_task_assignment(&task)?;
+            }
+            ApprovalDecision::Deny => {
+                approval.status = ApprovalStatus::Denied;
+                task.status = TaskStatus::InProgress;
+                task.approval_status = ApprovalStatus::Denied;
+                task.approval_feedback = feedback.clone();
+                self.persist_approval_request(&approval)?;
+                self.persist_task_assignment(&task)?;
+            }
+            ApprovalDecision::Redirect => {
+                let redirect_department_id = redirect_department_id
+                    .ok_or_else(|| anyhow!("Redirect department is required"))?;
+                approval.status = ApprovalStatus::Redirected;
+                task.status = TaskStatus::Redirected;
+                task.approval_status = ApprovalStatus::Redirected;
+                task.approval_feedback = feedback.clone();
+                self.persist_approval_request(&approval)?;
+                self.persist_task_assignment(&task)?;
+                let redirect = CreateTask {
+                    project_id: task.project_id.clone(),
+                    department_id: redirect_department_id,
+                    source: task.source,
+                    source_ref: task.source_ref.clone(),
+                    title: task.title.clone(),
+                    description: task.description.clone(),
+                    priority: task.priority,
+                    labels: task.labels.clone(),
+                    parent_task_id: Some(task.id.clone()),
+                    assigned_by: task.assigned_by.clone(),
+                    lead_agent_id: None,
+                    assigned_members: Vec::new(),
+                    context_snapshot_id: task.context_snapshot_id.clone(),
+                    required_context: task.required_context.clone(),
+                    due_at: task.due_at,
+                    estimated_tokens: task.estimated_tokens,
+                    estimated_duration_ms: task.estimated_duration_ms,
+                };
+                returned = Some(self.assign_task_to_department(redirect).await?);
+            }
+        }
+        self.inner.db.update_approval_status(
+            &approval.id,
+            approval.status.as_str(),
+            approval.decided_by.as_deref(),
+        )?;
+        self.emit(KvistcodeEvent::ApprovalDecided {
+            approval_id: approval.id.clone(),
+            decision,
+        });
+        Ok(returned.unwrap_or(task))
+    }
+
+    /// Lists pending approval requests, optionally filtered to one department.
+    pub async fn list_pending_approvals(
+        &self,
+        department_id: Option<&str>,
+    ) -> Result<Vec<ApprovalRequest>> {
+        let data_list = self.inner.db.list_pending_approvals()?;
+        let mut approvals = Vec::new();
+        for data in data_list {
+            if let Ok(approval) = serde_json::from_str::<ApprovalRequest>(&data) {
+                if department_id.is_none_or(|d| approval.department_id == d) {
+                    approvals.push(approval);
+                }
+            }
+        }
+        Ok(approvals)
+    }
+
+    /// The department's recent shared-context messages, newest first.
+    pub async fn get_department_context(
+        &self,
+        department_id: &str,
+        limit: Option<i64>,
+    ) -> Result<Vec<ContextMessage>> {
+        let rows = self
+            .inner
+            .db
+            .get_recent_context(department_id, limit.unwrap_or(50))?;
+        Ok(rows
+            .iter()
+            .filter_map(|r| serde_json::from_str(r).ok())
+            .collect())
+    }
+
+    /// The department's recent shared-context messages, oldest first (for syncing
+    /// into an agent's view, as `AgentCtx::sync_department_context` returns them).
+    pub async fn sync_department_context(
+        &self,
+        department_id: &str,
+        last_n: Option<i64>,
+    ) -> Result<Vec<ContextMessage>> {
+        let mut messages = self.get_department_context(department_id, last_n).await?;
+        messages.reverse();
+        Ok(messages)
+    }
+
+    /// Adds a message to the department's shared context.
+    pub async fn add_context_message(
+        &self,
+        department_id: &str,
+        author_id: &str,
+        message_type: ContextMessageType,
+        content: &str,
+    ) -> Result<ContextMessage> {
+        let message = ContextMessage {
+            id: uuid::Uuid::new_v4().to_string(),
+            department_id: department_id.to_string(),
+            author_id: author_id.to_string(),
+            message_type,
+            content: content.to_string(),
+            references: Vec::new(),
+            metadata: serde_json::json!({}),
+            created_at: now_ms(),
+        };
+        let references = serde_json::to_string(&message.references)?;
+        let metadata = serde_json::to_string(&message.metadata)?;
+        self.inner.db.put_context_message(
+            &message.id,
+            department_id,
+            &message.author_id,
+            message.message_type.as_str(),
+            &message.content,
+            &references,
+            &metadata,
+            message.created_at,
+        )?;
+        self.emit(KvistcodeEvent::ContextMessageAdded {
+            department_id: department_id.to_string(),
+            author_id: message.author_id.clone(),
+            message_type,
+            content: message.content.clone(),
+        });
+        Ok(message)
+    }
+
+    /// Lists a department's MCP server configuration.
+    pub async fn get_department_mcp_config(
+        &self,
+        department_id: &str,
+    ) -> Result<Vec<DepartmentMCPServer>> {
+        let data_list = self.inner.db.list_department_mcp_servers(department_id)?;
+        let mut servers = Vec::new();
+        for data in data_list {
+            if let Ok(server) = serde_json::from_str::<DepartmentMCPServer>(&data) {
+                servers.push(server);
+            }
+        }
+        Ok(servers)
+    }
+
+    /// Enables or disables an MCP server for a department.
+    pub async fn toggle_department_mcp_server(
+        &self,
+        department_id: &str,
+        mcp_server_id: &str,
+        enabled: bool,
+    ) -> Result<DepartmentMCPServer> {
+        let existing = self
+            .get_department_mcp_config(department_id)
+            .await?
+            .into_iter()
+            .find(|s| s.mcp_server_id == mcp_server_id);
+        let mut server = existing.unwrap_or_else(|| DepartmentMCPServer {
+            id: uuid::Uuid::new_v4().to_string(),
+            department_id: department_id.to_string(),
+            mcp_server_id: mcp_server_id.to_string(),
+            enabled,
+            tool_overrides: serde_json::json!({}),
+            created_at: now_ms(),
+        });
+        server.enabled = enabled;
+        let overrides = serde_json::to_string(&server.tool_overrides)?;
+        self.inner.db.put_department_mcp_server(
+            &server.id,
+            &server.department_id,
+            &server.mcp_server_id,
+            server.enabled,
+            &overrides,
+            server.created_at,
+        )?;
+        self.emit(KvistcodeEvent::DepartmentMCPChanged {
+            department_id: department_id.to_string(),
+            server_id: mcp_server_id.to_string(),
+            enabled,
+        });
+        Ok(server)
+    }
+
+    /// Sets a tool override for a department MCP server.
+    pub async fn set_tool_override(
+        &self,
+        department_id: &str,
+        mcp_server_id: &str,
+        tool_name: &str,
+        enabled: bool,
+    ) -> Result<DepartmentMCPServer> {
+        let existing = self
+            .get_department_mcp_config(department_id)
+            .await?
+            .into_iter()
+            .find(|s| s.mcp_server_id == mcp_server_id);
+        let mut server = existing.unwrap_or_else(|| DepartmentMCPServer {
+            id: uuid::Uuid::new_v4().to_string(),
+            department_id: department_id.to_string(),
+            mcp_server_id: mcp_server_id.to_string(),
+            enabled: true,
+            tool_overrides: serde_json::json!({}),
+            created_at: now_ms(),
+        });
+        let mut overrides = match &server.tool_overrides {
+            serde_json::Value::Object(map) => map.clone(),
+            _ => serde_json::Map::new(),
+        };
+        overrides.insert(tool_name.to_string(), serde_json::Value::Bool(enabled));
+        server.tool_overrides = serde_json::Value::Object(overrides);
+        let overrides = serde_json::to_string(&server.tool_overrides)?;
+        self.inner.db.put_department_mcp_server(
+            &server.id,
+            &server.department_id,
+            &server.mcp_server_id,
+            server.enabled,
+            &overrides,
+            server.created_at,
+        )?;
+        self.emit(KvistcodeEvent::DepartmentMCPChanged {
+            department_id: department_id.to_string(),
+            server_id: mcp_server_id.to_string(),
+            enabled: server.enabled,
+        });
+        Ok(server)
+    }
+
+    /// Browses GitHub repositories with the GitHub CLI.
+    pub async fn github_browse_repos(
+        &self,
+        org: Option<String>,
+        limit: Option<u32>,
+    ) -> std::result::Result<Vec<serde_json::Value>, String> {
+        let limit = limit.unwrap_or(30);
+        let mut args: Vec<String> = vec!["repo".to_string(), "list".to_string()];
+        if let Some(org) = org {
+            if !org.trim().is_empty() {
+                args.push(org);
+            }
+        }
+        args.push("--json".to_string());
+        args.push("nameWithOwner,description,isPrivate,url,updatedAt".to_string());
+        args.push("--limit".to_string());
+        args.push(limit.to_string());
+        let output = std::process::Command::new("gh")
+            .args(&args)
+            .output()
+            .map_err(|e| {
+                format!("Failed to run `gh repo list`: {e}. Is the GitHub CLI installed and authenticated?")
+            })?;
+        if !output.status.success() {
+            return Err(format!(
+                "`gh repo list` failed ({}): {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        let parsed: serde_json::Value = serde_json::from_slice(&output.stdout)
+            .map_err(|e| format!("Failed to parse `gh repo list` output: {e}"))?;
+        Ok(match parsed {
+            serde_json::Value::Array(items) => items,
+            other => vec![other],
+        })
+    }
+
+    /// Clones a GitHub repository with the GitHub CLI.
+    pub async fn github_clone_repo(
+        &self,
+        project_id: &str,
+        repo: &str,
+        department_id: Option<&str>,
+    ) -> std::result::Result<serde_json::Value, String> {
+        let _ = project_id;
+        let dest = Path::new("./repos").join(repo.replace('/', "-"));
+        std::fs::create_dir_all("./repos")
+            .map_err(|e| format!("Failed to create repos directory: {e}"))?;
+        let output = std::process::Command::new("gh")
+            .arg("repo")
+            .arg("clone")
+            .arg(repo)
+            .arg(&dest)
+            .output()
+            .map_err(|e| {
+                format!("Failed to run `gh repo clone`: {e}. Is the GitHub CLI installed and authenticated?")
+            })?;
+        if !output.status.success() {
+            return Err(format!(
+                "`gh repo clone` failed ({}): {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        Ok(serde_json::json!({
+            "path": dest.to_string_lossy().into_owned(),
+            "repo": repo,
+            "linked_department_id": department_id,
+        }))
+    }
+
+    /// Imports a GitHub issue as a task for a department.
+    pub async fn github_import_issue(
+        &self,
+        project_id: &str,
+        repo: &str,
+        issue_number: i64,
+        department_id: &str,
+        priority: TaskPriority,
+    ) -> std::result::Result<TaskAssignment, String> {
+        let output = std::process::Command::new("gh")
+            .arg("issue")
+            .arg("view")
+            .arg(issue_number.to_string())
+            .arg("--repo")
+            .arg(repo)
+            .arg("--json")
+            .arg("title,body,labels")
+            .output()
+            .map_err(|e| {
+                format!("Failed to run `gh issue view`: {e}. Is the GitHub CLI installed and authenticated?")
+            })?;
+        if !output.status.success() {
+            return Err(format!(
+                "`gh issue view` failed ({}): {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        let parsed: serde_json::Value = serde_json::from_slice(&output.stdout)
+            .map_err(|e| format!("Failed to parse `gh issue view` output: {e}"))?;
+        let title = parsed
+            .get("title")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .ok_or_else(|| "GitHub issue has no title".to_string())?;
+        let description = parsed
+            .get("body")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let labels: Vec<String> = match parsed.get("labels") {
+            Some(serde_json::Value::Array(items)) => items
+                .iter()
+                .filter_map(|item| {
+                    item.as_str().map(|s| s.to_string()).or_else(|| {
+                        item.get("name")
+                            .and_then(|n| n.as_str())
+                            .map(|s| s.to_string())
+                    })
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let create = CreateTask {
+            project_id: project_id.to_string(),
+            department_id: department_id.to_string(),
+            source: TaskSource::GitHubIssue,
+            source_ref: Some(format!("{repo}#{issue_number}")),
+            title,
+            description,
+            priority,
+            labels,
+            parent_task_id: None,
+            assigned_by: "github".to_string(),
+            lead_agent_id: None,
+            assigned_members: Vec::new(),
+            context_snapshot_id: None,
+            required_context: Vec::new(),
+            due_at: None,
+            estimated_tokens: 0,
+            estimated_duration_ms: 0,
+        };
+        self.assign_task_to_department(create)
+            .await
+            .map_err(|e| format!("{e:#}"))
+    }
 }
 
 fn parse_hhmm(s: &str) -> Option<(u32, u32)> {

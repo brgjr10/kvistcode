@@ -150,5 +150,11 @@ export function placeLabel(p: Place): string {
       return "Accounts";
     case "settings":
       return "Settings";
+    case "company":
+      return "Company";
+    case "departments":
+      return "Departments";
+    case "approvals":
+      return "Approvals";
   }
 }

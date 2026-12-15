@@ -95,6 +95,14 @@ import type {
   ToolKind,
   UpdateInfo,
   WakeStatus,
+  ApprovalRequest,
+  ContextMessage,
+  Department,
+  DepartmentConfig,
+  DepartmentMCPServer,
+  DepartmentMember,
+  SubTask,
+  TaskAssignment,
 } from "./types";
 
 type Listener = (e: KvistcodeEvent | KvistcodeEvent[]) => void;
@@ -1468,6 +1476,32 @@ const mockBase: Record<string, BaseBranchStatus> = {};
 const mockMerged = new Set<string>();
 let mockCardSeq = 0;
 const mockBoard: BoardCard[] = seedBoardCards();
+
+// Agent Company mock state (departments, tasks, approvals, shared context, department MCP).
+const mockDepartments: Department[] = [];
+const mockMembers: DepartmentMember[] = [];
+const mockTasks: TaskAssignment[] = [];
+const mockApprovals: ApprovalRequest[] = [];
+const mockContextMessages: ContextMessage[] = [];
+const mockDepartmentMcpServers: DepartmentMCPServer[] = [];
+let mockCompanySeq = 0;
+function mockDepartmentConfig(): DepartmentConfig {
+  return {
+    maxMembers: 4,
+    minMembers: 2,
+    agentRoles: ["lead", "senior", "junior", "junior"],
+    allowedTools: [],
+    blockedTools: [],
+    mcpServers: [],
+    autoAssignLead: true,
+    requireApproval: true,
+    approvalRules: [],
+    contextRetentionDays: 30,
+    contextMaxTokens: 2000000,
+    githubRepos: [],
+    githubLabels: [],
+  };
+}
 /** Agents whose pull request got a new commit since the mock first showed it (see `mockPushToPr`). */
 const mockPushes = new Map<string, number>();
 /** A stable fake commit id for an agent's pull request; each mock push gives it a new one. */
@@ -2361,6 +2395,453 @@ export const mockApi: KvistcodeApi = {
     const i = mockBoard.findIndex((c) => c.id === id);
     if (i >= 0) mockBoard.splice(i, 1);
     return delay(undefined, 80);
+  },
+
+  // Agent Company: departments
+  async createDepartment(req) {
+    const now = Date.now();
+    const dept: Department = {
+      id: `dept-${++mockCompanySeq}`,
+      projectId: req.projectId,
+      name: req.name,
+      slug: req.slug,
+      description: req.description,
+      type: req.type,
+      color: req.color,
+      icon: req.icon,
+      config: req.config ?? mockDepartmentConfig(),
+      status: "active",
+      leadAgentId: null,
+      members: [],
+      memberCount: 0,
+      createdAt: now,
+      updatedAt: now,
+      createdBy: req.createdBy,
+    };
+    mockDepartments.push(dept);
+    return delay(dept, 80);
+  },
+
+  async getDepartment(departmentId) {
+    const dept = mockDepartments.find((d) => d.id === departmentId);
+    if (!dept) throw new Error("Department not found");
+    dept.members = mockMembers.filter((m) => m.departmentId === dept.id);
+    dept.memberCount = dept.members.length;
+    return delay(dept, 80);
+  },
+
+  async listDepartments(projectId) {
+    // An empty projectId lists every department, mirroring the core (the Company views
+    // are project-agnostic and have no active project to scope by).
+    return delay(
+      mockDepartments
+        .filter((d) => !projectId || d.projectId === projectId)
+        .map((d) => ({ ...d, memberCount: mockMembers.filter((m) => m.departmentId === d.id).length })),
+      80,
+    );
+  },
+
+  async updateDepartment(departmentId, input) {
+    const dept = mockDepartments.find((d) => d.id === departmentId);
+    if (!dept) throw new Error("Department not found");
+    if (input.name != null) dept.name = input.name;
+    if (input.description != null) dept.description = input.description;
+    if (input.color != null) dept.color = input.color;
+    if (input.icon != null) dept.icon = input.icon;
+    if (input.config != null) dept.config = input.config;
+    if (input.status != null) dept.status = input.status;
+    if (input.leadAgentId != null) dept.leadAgentId = input.leadAgentId;
+    dept.updatedAt = Date.now();
+    return delay(dept, 80);
+  },
+
+  async archiveDepartment(departmentId) {
+    const dept = mockDepartments.find((d) => d.id === departmentId);
+    if (dept) dept.status = "archived";
+    return delay(undefined, 80);
+  },
+
+  async setDepartmentStatus(departmentId, status) {
+    const dept = mockDepartments.find((d) => d.id === departmentId);
+    if (!dept) throw new Error("Department not found");
+    dept.status = status;
+    dept.updatedAt = Date.now();
+    return delay(dept, 80);
+  },
+
+  async addDepartmentMember(req) {
+    const now = Date.now();
+    const member: DepartmentMember = {
+      id: `member-${++mockCompanySeq}`,
+      departmentId: req.departmentId,
+      agentId: req.agentId,
+      role: req.role,
+      permissions: req.permissions,
+      currentTaskId: null,
+      status: "idle",
+      tasksCompleted: 0,
+      avgCompletionTimeMs: 0,
+      approvalRate: 1,
+      personalContextTokens: 0,
+      sharedContextReadAt: 0,
+      joinedAt: now,
+      updatedAt: now,
+    };
+    mockMembers.push(member);
+    return delay(member, 80);
+  },
+
+  async removeDepartmentMember(memberId) {
+    const i = mockMembers.findIndex((m) => m.id === memberId);
+    if (i >= 0) mockMembers.splice(i, 1);
+    return delay(undefined, 80);
+  },
+
+  async updateMemberRole(memberId, role) {
+    const member = mockMembers.find((m) => m.id === memberId);
+    if (!member) throw new Error("Member not found");
+    member.role = role;
+    member.updatedAt = Date.now();
+    return delay(member, 80);
+  },
+
+  async getDepartmentMembers(departmentId) {
+    return delay(mockMembers.filter((m) => m.departmentId === departmentId), 80);
+  },
+
+  // Agent Company: tasks
+  async assignTaskToDepartment(req) {
+    const task: TaskAssignment = {
+      id: `task-${++mockCompanySeq}`,
+      projectId: req.projectId,
+      departmentId: req.departmentId,
+      source: req.source,
+      sourceRef: req.sourceRef ?? null,
+      title: req.title,
+      description: req.description,
+      priority: req.priority,
+      labels: req.labels,
+      status: "queued",
+      parentTaskId: req.parentTaskId ?? null,
+      subTasks: [],
+      assignedBy: req.assignedBy,
+      leadAgentId: req.leadAgentId ?? null,
+      assignedMembers: req.assignedMembers,
+      contextSnapshotId: req.contextSnapshotId ?? null,
+      requiredContext: req.requiredContext,
+      createdAt: Date.now(),
+      startedAt: null,
+      completedAt: null,
+      dueAt: req.dueAt ?? null,
+      approvalRequestId: null,
+      approvalStatus: "pending",
+      approvalFeedback: null,
+      estimatedTokens: req.estimatedTokens,
+      actualTokens: 0,
+      estimatedDurationMs: req.estimatedDurationMs,
+      actualDurationMs: 0,
+    };
+    mockTasks.push(task);
+    return delay(task, 80);
+  },
+
+  async getTaskAssignment(taskId) {
+    return delay(mockTasks.find((t) => t.id === taskId) ?? null, 80);
+  },
+
+  async listTaskAssignments(departmentId) {
+    return delay(mockTasks.filter((t) => t.departmentId === departmentId), 80);
+  },
+
+  async updateTaskStatus(taskId, status) {
+    const task = mockTasks.find((t) => t.id === taskId);
+    if (!task) throw new Error("Task not found");
+    task.status = status;
+    if (status === "in_progress" && task.startedAt == null) task.startedAt = Date.now();
+    if (status === "completed") task.completedAt = Date.now();
+    return delay(task, 80);
+  },
+
+  async triggerTaskBreakdown(taskId, subtasks) {
+    const task = mockTasks.find((t) => t.id === taskId);
+    if (!task) throw new Error("Task not found");
+    const now = Date.now();
+    for (const input of subtasks) {
+      const subtask: SubTask = {
+        id: `subtask-${++mockCompanySeq}`,
+        parentTaskId: task.id,
+        departmentId: task.departmentId,
+        title: input.title,
+        description: input.description,
+        assignedTo: input.assignedTo ?? null,
+        status: input.assignedTo ? "assigned" : "pending",
+        dependsOn: input.dependsOn ?? [],
+        blocks: input.blocks ?? [],
+        handoffFrom: null,
+        handoffSummary: null,
+        outputSummary: null,
+        outputArtifacts: [],
+        createdAt: now,
+        startedAt: null,
+        completedAt: null,
+      };
+      task.subTasks.push(subtask);
+    }
+    task.status = "in_progress";
+    if (task.startedAt == null) task.startedAt = now;
+    return delay(task, 80);
+  },
+
+  async reassignSubtask(subtaskId, memberId) {
+    for (const task of mockTasks) {
+      const subtask = task.subTasks.find((st) => st.id === subtaskId);
+      if (subtask) {
+        subtask.assignedTo = memberId;
+        subtask.status = "assigned";
+        return delay(subtask, 80);
+      }
+    }
+    throw new Error("SubTask not found");
+  },
+
+  async completeSubtask(subtaskId, outputSummary) {
+    for (const task of mockTasks) {
+      const subtask = task.subTasks.find((st) => st.id === subtaskId);
+      if (subtask) {
+        const now = Date.now();
+        subtask.status = "completed";
+        subtask.completedAt = now;
+        if (subtask.startedAt == null) subtask.startedAt = now;
+        if (outputSummary != null) subtask.outputSummary = outputSummary;
+        return delay(subtask, 80);
+      }
+    }
+    throw new Error("SubTask not found");
+  },
+
+  // Agent Company: approvals
+  async requestApproval(taskId) {
+    const task = mockTasks.find((t) => t.id === taskId);
+    if (!task) throw new Error("Task not found");
+    const now = Date.now();
+    const approval: ApprovalRequest = {
+      id: `approval-${++mockCompanySeq}`,
+      taskId: task.id,
+      departmentId: task.departmentId,
+      title: `Approval requested: ${task.title}`,
+      summary: `Task "${task.title}" is ready for approval.`,
+      diff: null,
+      artifacts: task.subTasks.flatMap((st) => st.outputArtifacts),
+      status: "pending",
+      decision: null,
+      feedback: null,
+      requestedAt: now,
+      decidedAt: null,
+      decidedBy: null,
+      autoApproveRules: [],
+    };
+    mockApprovals.push(approval);
+    task.status = "awaiting_approval";
+    task.approvalStatus = "pending";
+    task.approvalRequestId = approval.id;
+    return delay(approval, 80);
+  },
+
+  async listPendingApprovals(departmentId) {
+    return delay(
+      mockApprovals.filter(
+        (a) => a.status === "pending" && (departmentId == null || a.departmentId === departmentId),
+      ),
+      80,
+    );
+  },
+
+  async decideApproval(approvalId, decision, feedback, redirectDepartmentId) {
+    const approval = mockApprovals.find((a) => a.id === approvalId);
+    if (!approval) throw new Error("Approval request not found");
+    const task = mockTasks.find((t) => t.id === approval.taskId);
+    if (!task) throw new Error("Task not found");
+    const now = Date.now();
+    approval.decision = decision;
+    approval.feedback = feedback ?? null;
+    approval.decidedAt = now;
+    if (decision === "approve") {
+      approval.status = "approved";
+      task.status = "completed";
+      task.completedAt = now;
+      task.approvalStatus = "approved";
+      task.approvalFeedback = approval.feedback;
+      return delay(task, 80);
+    }
+    if (decision === "deny") {
+      approval.status = "denied";
+      task.status = "in_progress";
+      task.approvalStatus = "denied";
+      task.approvalFeedback = approval.feedback;
+      return delay(task, 80);
+    }
+    if (!redirectDepartmentId) throw new Error("Redirect department is required");
+    approval.status = "redirected";
+    task.status = "redirected";
+    task.approvalStatus = "redirected";
+    task.approvalFeedback = approval.feedback;
+    const redirected: TaskAssignment = {
+      ...task,
+      id: `task-${++mockCompanySeq}`,
+      departmentId: redirectDepartmentId,
+      status: "queued",
+      parentTaskId: task.id,
+      subTasks: [],
+      leadAgentId: null,
+      assignedMembers: [],
+      createdAt: now,
+      startedAt: null,
+      completedAt: null,
+      approvalRequestId: null,
+      approvalStatus: "pending",
+      approvalFeedback: null,
+    };
+    mockTasks.push(redirected);
+    return delay(redirected, 80);
+  },
+
+  async requestChanges(approvalId, feedback) {
+    return mockApi.decideApproval(approvalId, "deny", feedback, null);
+  },
+
+  // Agent Company: shared context
+  async getDepartmentContext(departmentId, limit) {
+    const mine = mockContextMessages.filter((m) => m.departmentId === departmentId);
+    return delay([...mine].reverse().slice(0, limit ?? 50), 80);
+  },
+
+  async addContextMessage(departmentId, authorId, messageType, content) {
+    const message: ContextMessage = {
+      id: `ctx-${++mockCompanySeq}`,
+      departmentId,
+      authorId,
+      type: messageType,
+      content,
+      references: [],
+      metadata: {},
+      createdAt: Date.now(),
+    };
+    mockContextMessages.push(message);
+    return delay(message, 80);
+  },
+
+  async syncDepartmentContext(departmentId, lastN) {
+    const mine = mockContextMessages.filter((m) => m.departmentId === departmentId);
+    return delay(mine.slice(-(lastN ?? 50)), 80);
+  },
+
+  // Agent Company: department MCP servers
+  async listDepartmentMcpServers(departmentId) {
+    return delay(mockDepartmentMcpServers.filter((srv) => srv.departmentId === departmentId), 80);
+  },
+
+  async toggleDepartmentMcpServer(departmentId, mcpServerId, enabled) {
+    let server = mockDepartmentMcpServers.find(
+      (srv) => srv.departmentId === departmentId && srv.mcpServerId === mcpServerId,
+    );
+    if (!server) {
+      server = {
+        id: `dept-mcp-${++mockCompanySeq}`,
+        departmentId,
+        mcpServerId,
+        enabled,
+        toolOverrides: {},
+        createdAt: Date.now(),
+      };
+      mockDepartmentMcpServers.push(server);
+    }
+    server.enabled = enabled;
+    return delay(server, 80);
+  },
+
+  async setDepartmentToolOverride(departmentId, mcpServerId, toolName, enabled) {
+    let server = mockDepartmentMcpServers.find(
+      (srv) => srv.departmentId === departmentId && srv.mcpServerId === mcpServerId,
+    );
+    if (!server) {
+      server = {
+        id: `dept-mcp-${++mockCompanySeq}`,
+        departmentId,
+        mcpServerId,
+        enabled: true,
+        toolOverrides: {},
+        createdAt: Date.now(),
+      };
+      mockDepartmentMcpServers.push(server);
+    }
+    const overrides =
+      server.toolOverrides != null && typeof server.toolOverrides === "object" && !Array.isArray(server.toolOverrides)
+        ? { ...(server.toolOverrides as Record<string, unknown>) }
+        : {};
+    overrides[toolName] = enabled;
+    server.toolOverrides = overrides;
+    return delay(server, 80);
+  },
+
+  // Agent Company: GitHub
+  async githubBrowseRepos(org, limit) {
+    const repos = [
+      {
+        nameWithOwner: org ? `${org}/project` : "mock/project",
+        description: "Mock repository",
+        isPrivate: false,
+        url: "https://github.com/mock/project",
+        updatedAt: "2026-01-01T00:00:00Z",
+      },
+    ];
+    return delay(repos.slice(0, limit ?? repos.length), 80);
+  },
+
+  async githubCloneRepo(projectId, repo, departmentId) {
+    return delay(
+      {
+        path: `./repos/${repo.replaceAll("/", "-")}`,
+        repo,
+        projectId,
+        linkedDepartmentId: departmentId ?? null,
+      },
+      80,
+    );
+  },
+
+  async githubImportIssue(projectId, repo, issueNumber, departmentId, priority) {
+    const task: TaskAssignment = {
+      id: `task-${++mockCompanySeq}`,
+      projectId,
+      departmentId,
+      source: "github_issue",
+      sourceRef: `${repo}#${issueNumber}`,
+      title: `Issue #${issueNumber}`,
+      description: "",
+      priority,
+      labels: [],
+      status: "queued",
+      parentTaskId: null,
+      subTasks: [],
+      assignedBy: "github",
+      leadAgentId: null,
+      assignedMembers: [],
+      contextSnapshotId: null,
+      requiredContext: [],
+      createdAt: Date.now(),
+      startedAt: null,
+      completedAt: null,
+      dueAt: null,
+      approvalRequestId: null,
+      approvalStatus: "pending",
+      approvalFeedback: null,
+      estimatedTokens: 0,
+      actualTokens: 0,
+      estimatedDurationMs: 0,
+      actualDurationMs: 0,
+    };
+    mockTasks.push(task);
+    return delay(task, 80);
   },
 
   async listCheckpoints(agentId) {

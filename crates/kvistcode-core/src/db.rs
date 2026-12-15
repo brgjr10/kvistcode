@@ -25,7 +25,7 @@ pub struct Db {
 }
 
 /// `PRAGMA user_version` this build writes. Bump with real schema migrations.
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 /// Waiting for another connection's lock before failing with "database is locked".
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -88,6 +88,135 @@ CREATE TABLE IF NOT EXISTS settings (
     id   INTEGER PRIMARY KEY CHECK (id = 1),
     data TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS departments (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    data TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    lead_agent_id TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    created_by TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_departments_project ON departments(project_id);
+CREATE INDEX IF NOT EXISTS idx_departments_status ON departments(status);
+
+CREATE TABLE IF NOT EXISTS department_members (
+    id TEXT PRIMARY KEY,
+    department_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    data TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'idle',
+    current_task_id TEXT,
+    joined_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE(department_id, agent_id)
+);
+CREATE INDEX IF NOT EXISTS idx_dept_members_dept ON department_members(department_id);
+CREATE INDEX IF NOT EXISTS idx_dept_members_agent ON department_members(agent_id);
+CREATE INDEX IF NOT EXISTS idx_dept_members_status ON department_members(status);
+
+CREATE TABLE IF NOT EXISTS task_assignments (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    department_id TEXT NOT NULL,
+    data TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'queued',
+    parent_task_id TEXT,
+    created_at INTEGER NOT NULL,
+    started_at INTEGER,
+    completed_at INTEGER,
+    due_at INTEGER,
+    approval_request_id TEXT,
+    approval_status TEXT,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tasks_dept ON task_assignments(department_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_status ON task_assignments(status);
+CREATE INDEX IF NOT EXISTS idx_tasks_project ON task_assignments(project_id);
+
+CREATE TABLE IF NOT EXISTS subtasks (
+    id TEXT PRIMARY KEY,
+    parent_task_id TEXT NOT NULL,
+    department_id TEXT NOT NULL,
+    data TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    assigned_to TEXT,
+    created_at INTEGER NOT NULL,
+    started_at INTEGER,
+    completed_at INTEGER,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_subtasks_parent ON subtasks(parent_task_id);
+CREATE INDEX IF NOT EXISTS idx_subtasks_assigned ON subtasks(assigned_to);
+CREATE INDEX IF NOT EXISTS idx_subtasks_status ON subtasks(status);
+
+CREATE TABLE IF NOT EXISTS approval_requests (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL UNIQUE,
+    department_id TEXT NOT NULL,
+    data TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    decided_at INTEGER,
+    decided_by TEXT,
+    requested_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_approvals_status ON approval_requests(status);
+CREATE INDEX IF NOT EXISTS idx_approvals_task ON approval_requests(task_id);
+CREATE INDEX IF NOT EXISTS idx_approvals_dept ON approval_requests(department_id);
+
+CREATE TABLE IF NOT EXISTS department_context (
+    id TEXT PRIMARY KEY,
+    department_id TEXT NOT NULL,
+    author_id TEXT NOT NULL,
+    type TEXT NOT NULL,
+    content TEXT NOT NULL,
+    "references" TEXT NOT NULL DEFAULT '[]',
+    metadata TEXT NOT NULL DEFAULT '{}',
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_context_dept ON department_context(department_id);
+CREATE INDEX IF NOT EXISTS idx_context_created ON department_context(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS department_knowledge (
+    id TEXT PRIMARY KEY,
+    department_id TEXT NOT NULL,
+    type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    source_message_id TEXT,
+    tags TEXT NOT NULL DEFAULT '[]',
+    confidence REAL NOT NULL DEFAULT 1.0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_knowledge_dept ON department_knowledge(department_id);
+CREATE INDEX IF NOT EXISTS idx_knowledge_type ON department_knowledge(type);
+
+CREATE TABLE IF NOT EXISTS department_mcp_servers (
+    id TEXT PRIMARY KEY,
+    department_id TEXT NOT NULL,
+    mcp_server_id TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    tool_overrides TEXT NOT NULL DEFAULT '{}',
+    created_at INTEGER NOT NULL,
+    UNIQUE(department_id, mcp_server_id)
+);
+CREATE INDEX IF NOT EXISTS idx_dept_mcp_dept ON department_mcp_servers(department_id);
+
+CREATE TABLE IF NOT EXISTS handoffs (
+    id TEXT PRIMARY KEY,
+    subtask_id TEXT NOT NULL,
+    from_member_id TEXT NOT NULL,
+    to_member_id TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    artifacts TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_handoffs_subtask ON handoffs(subtask_id);
+CREATE INDEX IF NOT EXISTS idx_handoffs_from ON handoffs(from_member_id);
+CREATE INDEX IF NOT EXISTS idx_handoffs_to ON handoffs(to_member_id);
+
 "#;
 
 /// Shown in place of a timeline row this build can't read.
@@ -283,6 +412,142 @@ impl Db {
             if version < 3 {
                 // Schema 3: messages an earlier indexer marked done without indexing are redone.
                 search::requeue_unindexed(&conn)?;
+            }
+            if version < 4 {
+                // Schema 4: Agent Company tables
+                conn.execute_batch(
+                    r#"
+                    -- Department tables
+                    CREATE TABLE IF NOT EXISTS departments (
+                        id TEXT PRIMARY KEY,
+                        project_id TEXT NOT NULL,
+                        data TEXT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'active',
+                        lead_agent_id TEXT,
+                        created_at INTEGER NOT NULL,
+                        updated_at INTEGER NOT NULL,
+                        created_by TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_departments_project ON departments(project_id);
+                    CREATE INDEX IF NOT EXISTS idx_departments_status ON departments(status);
+
+                    CREATE TABLE IF NOT EXISTS department_members (
+                        id TEXT PRIMARY KEY,
+                        department_id TEXT NOT NULL,
+                        agent_id TEXT NOT NULL,
+                        data TEXT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'idle',
+                        current_task_id TEXT,
+                        joined_at INTEGER NOT NULL,
+                        updated_at INTEGER NOT NULL,
+                        UNIQUE(department_id, agent_id)
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_dept_members_dept ON department_members(department_id);
+                    CREATE INDEX IF NOT EXISTS idx_dept_members_agent ON department_members(agent_id);
+                    CREATE INDEX IF NOT EXISTS idx_dept_members_status ON department_members(status);
+
+                    CREATE TABLE IF NOT EXISTS task_assignments (
+                        id TEXT PRIMARY KEY,
+                        project_id TEXT NOT NULL,
+                        department_id TEXT NOT NULL,
+                        data TEXT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'queued',
+                        parent_task_id TEXT,
+                        created_at INTEGER NOT NULL,
+                        started_at INTEGER,
+                        completed_at INTEGER,
+                        due_at INTEGER,
+                        approval_request_id TEXT,
+                        approval_status TEXT,
+                        updated_at INTEGER NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_tasks_dept ON task_assignments(department_id);
+                    CREATE INDEX IF NOT EXISTS idx_tasks_status ON task_assignments(status);
+                    CREATE INDEX IF NOT EXISTS idx_tasks_project ON task_assignments(project_id);
+
+                    CREATE TABLE IF NOT EXISTS subtasks (
+                        id TEXT PRIMARY KEY,
+                        parent_task_id TEXT NOT NULL,
+                        department_id TEXT NOT NULL,
+                        data TEXT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'pending',
+                        assigned_to TEXT,
+                        created_at INTEGER NOT NULL,
+                        started_at INTEGER,
+                        completed_at INTEGER,
+                        updated_at INTEGER NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_subtasks_parent ON subtasks(parent_task_id);
+                    CREATE INDEX IF NOT EXISTS idx_subtasks_assigned ON subtasks(assigned_to);
+                    CREATE INDEX IF NOT EXISTS idx_subtasks_status ON subtasks(status);
+
+                    CREATE TABLE IF NOT EXISTS approval_requests (
+                        id TEXT PRIMARY KEY,
+                        task_id TEXT NOT NULL UNIQUE,
+                        department_id TEXT NOT NULL,
+                        data TEXT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'pending',
+                        decided_at INTEGER,
+                        decided_by TEXT,
+                        requested_at INTEGER NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_approvals_status ON approval_requests(status);
+                    CREATE INDEX IF NOT EXISTS idx_approvals_task ON approval_requests(task_id);
+                    CREATE INDEX IF NOT EXISTS idx_approvals_dept ON approval_requests(department_id);
+
+                    CREATE TABLE IF NOT EXISTS department_context (
+                        id TEXT PRIMARY KEY,
+                        department_id TEXT NOT NULL,
+                        author_id TEXT NOT NULL,
+                        type TEXT NOT NULL,
+                        content TEXT NOT NULL,
+                        "references" TEXT NOT NULL DEFAULT '[]',
+                        metadata TEXT NOT NULL DEFAULT '{}',
+                        created_at INTEGER NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_context_dept ON department_context(department_id);
+                    CREATE INDEX IF NOT EXISTS idx_context_created ON department_context(created_at DESC);
+
+                    CREATE TABLE IF NOT EXISTS department_knowledge (
+                        id TEXT PRIMARY KEY,
+                        department_id TEXT NOT NULL,
+                        type TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        content TEXT NOT NULL,
+                        source_message_id TEXT,
+                        tags TEXT NOT NULL DEFAULT '[]',
+                        confidence REAL NOT NULL DEFAULT 1.0,
+                        created_at INTEGER NOT NULL,
+                        updated_at INTEGER NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_knowledge_dept ON department_knowledge(department_id);
+                    CREATE INDEX IF NOT EXISTS idx_knowledge_type ON department_knowledge(type);
+
+                    CREATE TABLE IF NOT EXISTS department_mcp_servers (
+                        id TEXT PRIMARY KEY,
+                        department_id TEXT NOT NULL,
+                        mcp_server_id TEXT NOT NULL,
+                        enabled INTEGER NOT NULL DEFAULT 1,
+                        tool_overrides TEXT NOT NULL DEFAULT '{}',
+                        created_at INTEGER NOT NULL,
+                        UNIQUE(department_id, mcp_server_id)
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_dept_mcp_dept ON department_mcp_servers(department_id);
+
+                    CREATE TABLE IF NOT EXISTS handoffs (
+                        id TEXT PRIMARY KEY,
+                        subtask_id TEXT NOT NULL,
+                        from_member_id TEXT NOT NULL,
+                        to_member_id TEXT NOT NULL,
+                        summary TEXT NOT NULL,
+                        artifacts TEXT NOT NULL DEFAULT '[]',
+                        created_at INTEGER NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_handoffs_subtask ON handoffs(subtask_id);
+                    CREATE INDEX IF NOT EXISTS idx_handoffs_from ON handoffs(from_member_id);
+                    CREATE INDEX IF NOT EXISTS idx_handoffs_to ON handoffs(to_member_id);
+                    "#
+                )?;
             }
             conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
         } else if version > SCHEMA_VERSION {
@@ -916,6 +1181,632 @@ impl Db {
         )?;
         Ok(())
     }
+
+    // ---- departments ----
+
+    pub fn put_department(
+        &self,
+        id: &str,
+        project_id: &str,
+        data: &str,
+        status: &str,
+        lead_agent_id: Option<&str>,
+        created_at: i64,
+        updated_at: i64,
+        created_by: &str,
+    ) -> anyhow::Result<()> {
+        self.conn.lock().execute(
+            "INSERT INTO departments (id, project_id, data, status, lead_agent_id, created_at, updated_at, created_by)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, data = excluded.data, status = excluded.status, lead_agent_id = excluded.lead_agent_id, updated_at = excluded.updated_at",
+            params![id, project_id, data, status, lead_agent_id, created_at, updated_at, created_by],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_department(&self, id: &str) -> anyhow::Result<Option<String>> {
+        let data: Option<String> = self
+            .reader
+            .lock()
+            .query_row(
+                "SELECT data FROM departments WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(data)
+    }
+
+    pub fn list_departments(&self, project_id: &str) -> anyhow::Result<Vec<String>> {
+        let conn = self.reader.lock();
+        // An empty project_id lists every non-archived department: the Company views are
+        // project-agnostic and have no active project to scope by.
+        let mut stmt = conn.prepare(
+            "SELECT data FROM departments WHERE status != 'archived' AND (?1 = '' OR project_id = ?1) ORDER BY created_at",
+        )?;
+        let rows = stmt.query_map(params![project_id], |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn update_department_status(&self, id: &str, status: &str) -> anyhow::Result<()> {
+        let now = crate::model::now_ms();
+        self.conn.lock().execute(
+            "UPDATE departments SET status = ?1, updated_at = ?2 WHERE id = ?3",
+            params![status, now, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_department_lead(
+        &self,
+        id: &str,
+        lead_agent_id: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let now = crate::model::now_ms();
+        self.conn.lock().execute(
+            "UPDATE departments SET lead_agent_id = ?1, updated_at = ?2 WHERE id = ?3",
+            params![lead_agent_id, now, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn archive_department(&self, id: &str) -> anyhow::Result<()> {
+        let now = crate::model::now_ms();
+        self.conn.lock().execute(
+            "UPDATE departments SET status = 'archived', updated_at = ?1 WHERE id = ?2",
+            params![now, id],
+        )?;
+        Ok(())
+    }
+
+    // ---- department_members ----
+
+    pub fn put_department_member(
+        &self,
+        id: &str,
+        department_id: &str,
+        agent_id: &str,
+        data: &str,
+        status: &str,
+        current_task_id: Option<&str>,
+        joined_at: i64,
+        updated_at: i64,
+    ) -> anyhow::Result<()> {
+        self.conn.lock().execute(
+            "INSERT INTO department_members (id, department_id, agent_id, data, status, current_task_id, joined_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(id) DO UPDATE SET department_id = excluded.department_id, agent_id = excluded.agent_id, data = excluded.data, status = excluded.status, current_task_id = excluded.current_task_id, updated_at = excluded.updated_at",
+            params![id, department_id, agent_id, data, status, current_task_id, joined_at, updated_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_department_member(&self, id: &str) -> anyhow::Result<Option<String>> {
+        let data: Option<String> = self
+            .reader
+            .lock()
+            .query_row(
+                "SELECT data FROM department_members WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(data)
+    }
+
+    pub fn list_department_members(&self, department_id: &str) -> anyhow::Result<Vec<String>> {
+        let conn = self.reader.lock();
+        let mut stmt = conn.prepare(
+            "SELECT data FROM department_members WHERE department_id = ?1 ORDER BY joined_at",
+        )?;
+        let rows = stmt.query_map(params![department_id], |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn update_department_member_status(&self, id: &str, status: &str) -> anyhow::Result<()> {
+        let now = crate::model::now_ms();
+        self.conn.lock().execute(
+            "UPDATE department_members SET status = ?1, updated_at = ?2 WHERE id = ?3",
+            params![status, now, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_department_member_task(
+        &self,
+        id: &str,
+        current_task_id: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let now = crate::model::now_ms();
+        self.conn.lock().execute(
+            "UPDATE department_members SET current_task_id = ?1, updated_at = ?2 WHERE id = ?3",
+            params![current_task_id, now, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_department_member(&self, id: &str) -> anyhow::Result<()> {
+        self.conn
+            .lock()
+            .execute("DELETE FROM department_members WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    // ---- task_assignments ----
+
+    pub fn put_task(
+        &self,
+        id: &str,
+        project_id: &str,
+        department_id: &str,
+        data: &str,
+        status: &str,
+        parent_task_id: Option<&str>,
+        created_at: i64,
+        started_at: Option<i64>,
+        completed_at: Option<i64>,
+        due_at: Option<i64>,
+        approval_request_id: Option<&str>,
+        approval_status: Option<&str>,
+        updated_at: i64,
+    ) -> anyhow::Result<()> {
+        self.conn.lock().execute(
+            "INSERT INTO task_assignments (id, project_id, department_id, data, status, parent_task_id, created_at, started_at, completed_at, due_at, approval_request_id, approval_status, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+             ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, department_id = excluded.department_id, data = excluded.data, status = excluded.status, parent_task_id = excluded.parent_task_id, started_at = excluded.started_at, completed_at = excluded.completed_at, due_at = excluded.due_at, approval_request_id = excluded.approval_request_id, approval_status = excluded.approval_status, updated_at = excluded.updated_at",
+            params![id, project_id, department_id, data, status, parent_task_id, created_at, started_at, completed_at, due_at, approval_request_id, approval_status, updated_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_task(&self, id: &str) -> anyhow::Result<Option<String>> {
+        let data: Option<String> = self
+            .reader
+            .lock()
+            .query_row(
+                "SELECT data FROM task_assignments WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(data)
+    }
+
+    pub fn list_tasks(&self, department_id: &str) -> anyhow::Result<Vec<String>> {
+        let conn = self.reader.lock();
+        let mut stmt = conn.prepare(
+            "SELECT data FROM task_assignments WHERE department_id = ?1 ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map(params![department_id], |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn update_task_status(&self, id: &str, status: &str) -> anyhow::Result<()> {
+        let now = crate::model::now_ms();
+        let mut conn = self.conn.lock();
+        let mut stmt =
+            conn.prepare("UPDATE task_assignments SET status = ?1, updated_at = ?2 WHERE id = ?3")?;
+        stmt.execute(params![status, now, id])?;
+        Ok(())
+    }
+
+    // ---- subtasks ----
+
+    pub fn put_subtask(
+        &self,
+        id: &str,
+        parent_task_id: &str,
+        department_id: &str,
+        data: &str,
+        status: &str,
+        assigned_to: Option<&str>,
+        created_at: i64,
+        started_at: Option<i64>,
+        completed_at: Option<i64>,
+        updated_at: i64,
+    ) -> anyhow::Result<()> {
+        self.conn.lock().execute(
+            "INSERT INTO subtasks (id, parent_task_id, department_id, data, status, assigned_to, created_at, started_at, completed_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(id) DO UPDATE SET parent_task_id = excluded.parent_task_id, department_id = excluded.department_id, data = excluded.data, status = excluded.status, assigned_to = excluded.assigned_to, started_at = excluded.started_at, completed_at = excluded.completed_at, updated_at = excluded.updated_at",
+            params![id, parent_task_id, department_id, data, status, assigned_to, created_at, started_at, completed_at, updated_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_subtask(&self, id: &str) -> anyhow::Result<Option<String>> {
+        let data: Option<String> = self
+            .reader
+            .lock()
+            .query_row(
+                "SELECT data FROM subtasks WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(data)
+    }
+
+    pub fn list_subtasks(&self, parent_task_id: &str) -> anyhow::Result<Vec<String>> {
+        let conn = self.reader.lock();
+        let mut stmt = conn
+            .prepare("SELECT data FROM subtasks WHERE parent_task_id = ?1 ORDER BY created_at")?;
+        let rows = stmt.query_map(params![parent_task_id], |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn update_subtask_status(&self, id: &str, status: &str) -> anyhow::Result<()> {
+        let now = crate::model::now_ms();
+        self.conn.lock().execute(
+            "UPDATE subtasks SET status = ?1, updated_at = ?2 WHERE id = ?3",
+            params![status, now, id],
+        )?;
+        Ok(())
+    }
+
+    // ---- approval_requests ----
+
+    pub fn put_approval_request(
+        &self,
+        id: &str,
+        task_id: &str,
+        department_id: &str,
+        data: &str,
+        status: &str,
+        requested_at: i64,
+        decided_at: Option<i64>,
+        decided_by: Option<&str>,
+    ) -> anyhow::Result<()> {
+        self.conn.lock().execute(
+            "INSERT INTO approval_requests (id, task_id, department_id, data, status, requested_at, decided_at, decided_by)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(id) DO UPDATE SET task_id = excluded.task_id, department_id = excluded.department_id, data = excluded.data, status = excluded.status, decided_at = excluded.decided_at, decided_by = excluded.decided_by",
+            params![id, task_id, department_id, data, status, requested_at, decided_at, decided_by],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_approval_request(&self, id: &str) -> anyhow::Result<Option<String>> {
+        let data: Option<String> = self
+            .reader
+            .lock()
+            .query_row(
+                "SELECT data FROM approval_requests WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(data)
+    }
+
+    pub fn list_pending_approvals(&self) -> anyhow::Result<Vec<String>> {
+        let conn = self.reader.lock();
+        let mut stmt = conn.prepare(
+            "SELECT data FROM approval_requests WHERE status = 'pending' ORDER BY requested_at",
+        )?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn update_approval_status(
+        &self,
+        id: &str,
+        status: &str,
+        decided_by: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let now = crate::model::now_ms();
+        self.conn.lock().execute(
+            "UPDATE approval_requests SET status = ?1, decided_at = ?2, decided_by = ?3 WHERE id = ?4",
+            params![status, now, decided_by, id],
+        )?;
+        Ok(())
+    }
+
+    // ---- department_context ----
+
+    pub fn put_context_message(
+        &self,
+        id: &str,
+        department_id: &str,
+        author_id: &str,
+        type_: &str,
+        content: &str,
+        references: &str,
+        metadata: &str,
+        created_at: i64,
+    ) -> anyhow::Result<()> {
+        self.conn.lock().execute(
+            "INSERT INTO department_context (id, department_id, author_id, type, content, \"references\", metadata, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![id, department_id, author_id, type_, content, references, metadata, created_at],
+        )?;
+        Ok(())
+    }
+
+    // Bug fix: `department_context` has no `data` column; its columns map 1:1
+    // onto ContextMessage fields. Return one JSON object string per row
+    // (camelCase keys matching ContextMessage's serde names), newest first as
+    // the original query ordered; callers deserialize each into ContextMessage.
+    pub fn get_recent_context(
+        &self,
+        department_id: &str,
+        limit: i64,
+    ) -> anyhow::Result<Vec<String>> {
+        let conn = self.reader.lock();
+        let mut stmt = conn.prepare(
+            "SELECT id, author_id, type, content, \"references\", metadata, created_at              FROM department_context WHERE department_id = ?1 ORDER BY created_at DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![department_id, limit], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, i64>(6)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, author_id, type_, content, references, metadata, created_at) = row?;
+            let references: serde_json::Value =
+                serde_json::from_str(&references).unwrap_or_else(|_| serde_json::json!([]));
+            let metadata: serde_json::Value =
+                serde_json::from_str(&metadata).unwrap_or_else(|_| serde_json::json!({}));
+            out.push(
+                serde_json::json!({
+                    "id": id,
+                    "departmentId": department_id,
+                    "authorId": author_id,
+                    "type": type_,
+                    "content": content,
+                    "references": references,
+                    "metadata": metadata,
+                    "createdAt": created_at,
+                })
+                .to_string(),
+            );
+        }
+        Ok(out)
+    }
+
+    // ---- department_knowledge ----
+
+    pub fn put_knowledge(
+        &self,
+        id: &str,
+        department_id: &str,
+        type_: &str,
+        title: &str,
+        content: &str,
+        source_message_id: Option<&str>,
+        tags: &str,
+        confidence: f64,
+        created_at: i64,
+        updated_at: i64,
+    ) -> anyhow::Result<()> {
+        self.conn.lock().execute(
+            "INSERT INTO department_knowledge (id, department_id, type, title, content, source_message_id, tags, confidence, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(id) DO UPDATE SET type = excluded.type, title = excluded.title, content = excluded.content, source_message_id = excluded.source_message_id, tags = excluded.tags, confidence = excluded.confidence, updated_at = excluded.updated_at",
+            params![id, department_id, type_, title, content, source_message_id, tags, confidence, created_at, updated_at],
+        )?;
+        Ok(())
+    }
+
+    // Bug fix: `department_knowledge` has no `data` column. Return one JSON
+    // object string per row built from the real columns, with camelCase keys
+    // matching ContextKnowledge's serde names; `tags` is embedded as parsed
+    // JSON (falling back to []).
+    pub fn search_knowledge(
+        &self,
+        department_id: &str,
+        query: &str,
+    ) -> anyhow::Result<Vec<String>> {
+        let conn = self.reader.lock();
+        let pattern = format!("%{}%", query);
+        let mut stmt = conn.prepare(
+            "SELECT id, type, title, content, source_message_id, tags, confidence, created_at, updated_at              FROM department_knowledge WHERE department_id = ?1 AND (title LIKE ?2 OR content LIKE ?2 OR tags LIKE ?2) ORDER BY confidence DESC",
+        )?;
+        let rows = stmt.query_map(params![department_id, pattern], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, f64>(6)?,
+                r.get::<_, i64>(7)?,
+                r.get::<_, i64>(8)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (
+                id,
+                type_,
+                title,
+                content,
+                source_message_id,
+                tags,
+                confidence,
+                created_at,
+                updated_at,
+            ) = row?;
+            let tags: serde_json::Value =
+                serde_json::from_str(&tags).unwrap_or_else(|_| serde_json::json!([]));
+            out.push(
+                serde_json::json!({
+                    "id": id,
+                    "departmentId": department_id,
+                    "type": type_,
+                    "title": title,
+                    "content": content,
+                    "sourceMessageId": source_message_id,
+                    "tags": tags,
+                    "confidence": confidence,
+                    "createdAt": created_at,
+                    "updatedAt": updated_at,
+                })
+                .to_string(),
+            );
+        }
+        Ok(out)
+    }
+
+    // ---- department_mcp_servers ----
+
+    pub fn put_department_mcp_server(
+        &self,
+        id: &str,
+        department_id: &str,
+        mcp_server_id: &str,
+        enabled: bool,
+        tool_overrides: &str,
+        created_at: i64,
+    ) -> anyhow::Result<()> {
+        self.conn.lock().execute(
+            "INSERT INTO department_mcp_servers (id, department_id, mcp_server_id, enabled, tool_overrides, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(department_id, mcp_server_id) DO UPDATE SET enabled = excluded.enabled, tool_overrides = excluded.tool_overrides",
+            params![id, department_id, mcp_server_id, enabled as i64, tool_overrides, created_at],
+        )?;
+        Ok(())
+    }
+
+    // Bug fix: `department_mcp_servers` has no `data` column. Return one JSON
+    // object string per row built from the real columns, with camelCase keys
+    // matching DepartmentMCPServer's serde names; `enabled` (stored as 0/1)
+    // becomes a bool and `tool_overrides` is embedded as parsed JSON
+    // (falling back to {}).
+    pub fn list_department_mcp_servers(&self, department_id: &str) -> anyhow::Result<Vec<String>> {
+        let conn = self.reader.lock();
+        let mut stmt = conn.prepare(
+            "SELECT id, mcp_server_id, enabled, tool_overrides, created_at              FROM department_mcp_servers WHERE department_id = ?1",
+        )?;
+        let rows = stmt.query_map(params![department_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, i64>(4)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, mcp_server_id, enabled, tool_overrides, created_at) = row?;
+            let tool_overrides: serde_json::Value =
+                serde_json::from_str(&tool_overrides).unwrap_or_else(|_| serde_json::json!({}));
+            out.push(
+                serde_json::json!({
+                    "id": id,
+                    "departmentId": department_id,
+                    "mcpServerId": mcp_server_id,
+                    "enabled": enabled != 0,
+                    "toolOverrides": tool_overrides,
+                    "createdAt": created_at,
+                })
+                .to_string(),
+            );
+        }
+        Ok(out)
+    }
+
+    pub fn update_department_mcp_server(
+        &self,
+        id: &str,
+        enabled: bool,
+        tool_overrides: &str,
+    ) -> anyhow::Result<()> {
+        self.conn.lock().execute(
+            "UPDATE department_mcp_servers SET enabled = ?1, tool_overrides = ?2 WHERE id = ?3",
+            params![enabled as i64, tool_overrides, id],
+        )?;
+        Ok(())
+    }
+
+    // ---- handoffs ----
+
+    pub fn put_handoff(
+        &self,
+        id: &str,
+        subtask_id: &str,
+        from_member_id: &str,
+        to_member_id: &str,
+        summary: &str,
+        artifacts: &str,
+        created_at: i64,
+    ) -> anyhow::Result<()> {
+        self.conn.lock().execute(
+            "INSERT INTO handoffs (id, subtask_id, from_member_id, to_member_id, summary, artifacts, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![id, subtask_id, from_member_id, to_member_id, summary, artifacts, created_at],
+        )?;
+        Ok(())
+    }
+
+    // Bug fix: `handoffs` has no `data` column. Return one JSON object string
+    // per row built from the real columns, with camelCase keys matching
+    // HandoffRecord's serde names (`subtask_id` column, `subtaskId` key);
+    // `artifacts` is embedded as parsed JSON (falling back to []).
+    pub fn list_handoffs(&self, subtask_id: &str) -> anyhow::Result<Vec<String>> {
+        let conn = self.reader.lock();
+        let mut stmt = conn.prepare(
+            "SELECT id, from_member_id, to_member_id, summary, artifacts, created_at              FROM handoffs WHERE subtask_id = ?1 ORDER BY created_at",
+        )?;
+        let rows = stmt.query_map(params![subtask_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, i64>(5)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, from_member_id, to_member_id, summary, artifacts, created_at) = row?;
+            let artifacts: serde_json::Value =
+                serde_json::from_str(&artifacts).unwrap_or_else(|_| serde_json::json!([]));
+            out.push(
+                serde_json::json!({
+                    "id": id,
+                    "subtaskId": subtask_id,
+                    "fromMemberId": from_member_id,
+                    "toMemberId": to_member_id,
+                    "summary": summary,
+                    "artifacts": artifacts,
+                    "createdAt": created_at,
+                })
+                .to_string(),
+            );
+        }
+        Ok(out)
+    }
 }
 
 #[cfg(test)]
@@ -1255,6 +2146,25 @@ mod tests {
             &items[0].body,
             ItemBody::ToolCall { subagent: Some(sa), .. } if sa.background
         ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn list_departments_with_an_empty_project_lists_every_non_archived_department() {
+        let dir = temp("departments-empty-project");
+        let db = Db::open(&dir.join("armada.db")).unwrap();
+        for (id, project_id, status) in [
+            ("dept-1", "proj-a", "active"),
+            ("dept-2", "proj-b", "paused"),
+            ("dept-3", "proj-a", "archived"),
+        ] {
+            db.put_department(id, project_id, "{}", status, None, 1, 1, "boss")
+                .unwrap();
+        }
+        assert_eq!(db.list_departments("").unwrap().len(), 2);
+        assert_eq!(db.list_departments("proj-a").unwrap().len(), 1);
+        assert_eq!(db.list_departments("proj-b").unwrap().len(), 1);
+        assert!(db.list_departments("proj-missing").unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

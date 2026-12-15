@@ -2316,6 +2316,87 @@ impl AgentCtx {
             }
         });
     }
+
+    /// Allocates and returns the next timeline sequence number. Safe on `&self`
+    /// because `seq` sits behind the `st` mutex; gaps are harmless (ordering
+    /// only), and items created via `push_locked` continue from the same counter.
+    pub fn next_seq(&self) -> u64 {
+        let mut st = self.st.lock();
+        st.seq += 1;
+        st.seq.max(0) as u64
+    }
+
+    /// Reads the department's most recent shared-context messages (newest
+    /// `last_n` rows), returned oldest-first for syncing into this agent's
+    /// view. No-op (empty) when the Core weak handle is gone.
+    pub fn sync_department_context(
+        &self,
+        department_id: &str,
+        last_n: i64,
+    ) -> anyhow::Result<Vec<ContextMessage>> {
+        let Some(core) = self.core.upgrade() else {
+            return Ok(Vec::new());
+        };
+        let rows = core.db().get_recent_context(department_id, last_n)?;
+        let mut messages: Vec<ContextMessage> = rows
+            .iter()
+            .filter_map(|r| serde_json::from_str(r).ok())
+            .collect();
+        messages.reverse();
+        Ok(messages)
+    }
+
+    /// Persists a message to the department's shared context and emits
+    /// `ContextMessageAdded`. When the Core weak handle is gone the message
+    /// is returned unchanged (store-only no-op) so callers never panic.
+    pub fn inject_context_message(
+        &self,
+        department_id: &str,
+        message: ContextMessage,
+    ) -> anyhow::Result<ContextMessage> {
+        if let Some(core) = self.core.upgrade() {
+            let references = serde_json::to_string(&message.references)?;
+            let metadata = serde_json::to_string(&message.metadata)?;
+            core.db().put_context_message(
+                &message.id,
+                department_id,
+                &message.author_id,
+                message.message_type.as_str(),
+                &message.content,
+                &references,
+                &metadata,
+                message.created_at,
+            )?;
+            self.emit(KvistcodeEvent::ContextMessageAdded {
+                department_id: department_id.to_string(),
+                author_id: message.author_id.clone(),
+                message_type: message.message_type,
+                content: message.content.clone(),
+            });
+        }
+        Ok(message)
+    }
+
+    /// Broadcasts a message authored by this agent (`agent_id`) to the
+    /// department's shared context; see `inject_context_message`.
+    pub fn broadcast_to_department(
+        &self,
+        department_id: &str,
+        content: &str,
+        message_type: ContextMessageType,
+    ) -> anyhow::Result<ContextMessage> {
+        let message = ContextMessage {
+            id: uuid::Uuid::new_v4().to_string(),
+            department_id: department_id.to_string(),
+            author_id: self.agent_id.clone(),
+            message_type,
+            content: content.to_string(),
+            references: Vec::new(),
+            metadata: serde_json::json!({}),
+            created_at: now_ms(),
+        };
+        self.inject_context_message(department_id, message)
+    }
 }
 
 /// Everything about a tool call except its output, for "did only the output

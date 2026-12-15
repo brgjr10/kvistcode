@@ -5,10 +5,13 @@ use std::sync::Arc;
 
 use crate::AppHandle;
 use kvistcode_core::{
-    accounts, toolchain, Account, Agent, AgentStatus, AlertKind, Attachment, AttentionReason, Core,
-    CreateAccountRequest, CreateAgentRequest, CustomAgent, KvistcodeEvent, McpServer,
-    ProjectRefresh, Provider, ProviderInfo, Schedule, SearchResults, Settings, TimelineItem,
-    UpdateInfo,
+    accounts, toolchain, Account, AddMember, AddSubTask, Agent, AgentStatus, AlertKind,
+    ApprovalDecision, ApprovalRequest, Attachment, AttentionReason, ContextMessage,
+    ContextMessageType, Core, CreateAccountRequest, CreateAgentRequest, CreateDepartment,
+    CreateTask, CustomAgent, Department, DepartmentMCPServer, DepartmentMember, DepartmentStatus,
+    KvistcodeEvent, McpServer, MemberRole, ProjectRefresh, Provider, ProviderInfo, Schedule,
+    SearchResults, Settings, SubTask, TaskAssignment, TaskPriority, TaskStatus, TimelineItem,
+    UpdateDepartment, UpdateInfo,
 };
 use serde::Serialize;
 use tauri::{Manager, State};
@@ -2291,4 +2294,314 @@ pub async fn import_external_session(
         warn!("could not update recent projects: {e:#}");
     }
     Ok(agent)
+}
+
+// ---- Agent Company: departments ----------------------------------------------
+
+#[tauri::command]
+pub async fn create_department(
+    core: State<'_, Core>,
+    req: CreateDepartment,
+) -> CmdResult<Department> {
+    let project_id = req.project_id.clone();
+    core.create_department(project_id, req).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn get_department(core: State<'_, Core>, department_id: String) -> CmdResult<Department> {
+    core.get_department(&department_id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn list_departments(
+    core: State<'_, Core>,
+    project_id: String,
+) -> CmdResult<Vec<Department>> {
+    core.list_departments(&project_id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn update_department(
+    core: State<'_, Core>,
+    department_id: String,
+    input: UpdateDepartment,
+) -> CmdResult<Department> {
+    core.update_department(&department_id, input)
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn archive_department(core: State<'_, Core>, department_id: String) -> CmdResult<()> {
+    core.archive_department(&department_id).await.map_err(err)
+}
+
+/// Sets a department's status through `update_department` (Core has no separate setter).
+#[tauri::command]
+pub async fn set_department_status(
+    core: State<'_, Core>,
+    department_id: String,
+    status: DepartmentStatus,
+) -> CmdResult<Department> {
+    core.update_department(
+        &department_id,
+        UpdateDepartment {
+            status: Some(status),
+            ..Default::default()
+        },
+    )
+    .await
+    .map_err(err)
+}
+
+#[tauri::command]
+pub async fn add_department_member(
+    core: State<'_, Core>,
+    req: AddMember,
+) -> CmdResult<DepartmentMember> {
+    core.add_department_member(req).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn remove_department_member(core: State<'_, Core>, member_id: String) -> CmdResult<()> {
+    core.remove_department_member(&member_id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn update_member_role(
+    core: State<'_, Core>,
+    member_id: String,
+    role: MemberRole,
+) -> CmdResult<DepartmentMember> {
+    core.update_member_role(&member_id, role).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn get_department_members(
+    core: State<'_, Core>,
+    department_id: String,
+) -> CmdResult<Vec<DepartmentMember>> {
+    core.list_department_members(&department_id)
+        .await
+        .map_err(err)
+}
+
+// ---- Agent Company: tasks ----------------------------------------------------
+
+#[tauri::command]
+pub async fn assign_task_to_department(
+    core: State<'_, Core>,
+    req: CreateTask,
+) -> CmdResult<TaskAssignment> {
+    core.assign_task_to_department(req).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn get_task_assignment(
+    core: State<'_, Core>,
+    task_id: String,
+) -> CmdResult<Option<TaskAssignment>> {
+    core.get_task(&task_id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn list_task_assignments(
+    core: State<'_, Core>,
+    department_id: String,
+) -> CmdResult<Vec<TaskAssignment>> {
+    core.list_tasks(&department_id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn update_task_status(
+    core: State<'_, Core>,
+    task_id: String,
+    status: TaskStatus,
+) -> CmdResult<TaskAssignment> {
+    core.update_task_status(&task_id, status).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn trigger_task_breakdown(
+    core: State<'_, Core>,
+    task_id: String,
+    subtasks: Vec<AddSubTask>,
+) -> CmdResult<TaskAssignment> {
+    core.break_down_task(&task_id, subtasks).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn reassign_subtask(
+    core: State<'_, Core>,
+    subtask_id: String,
+    member_id: String,
+) -> CmdResult<SubTask> {
+    core.assign_subtask(&subtask_id, &member_id)
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn complete_subtask(
+    core: State<'_, Core>,
+    subtask_id: String,
+    output_summary: Option<String>,
+) -> CmdResult<SubTask> {
+    core.complete_subtask(&subtask_id, output_summary)
+        .await
+        .map_err(err)
+}
+
+// ---- Agent Company: approvals ------------------------------------------------
+
+#[tauri::command]
+pub async fn request_approval(
+    core: State<'_, Core>,
+    task_id: String,
+) -> CmdResult<ApprovalRequest> {
+    core.request_approval(&task_id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn list_pending_approvals(
+    core: State<'_, Core>,
+    department_id: Option<String>,
+) -> CmdResult<Vec<ApprovalRequest>> {
+    core.list_pending_approvals(department_id.as_deref())
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn decide_approval(
+    core: State<'_, Core>,
+    approval_id: String,
+    decision: ApprovalDecision,
+    feedback: Option<String>,
+    redirect_department_id: Option<String>,
+) -> CmdResult<TaskAssignment> {
+    core.decide_approval(&approval_id, decision, feedback, redirect_department_id)
+        .await
+        .map_err(err)
+}
+
+/// Sends an approval back for changes: wraps `decide_approval` with `Deny` and the feedback.
+#[tauri::command]
+pub async fn request_changes(
+    core: State<'_, Core>,
+    approval_id: String,
+    feedback: String,
+) -> CmdResult<TaskAssignment> {
+    core.decide_approval(&approval_id, ApprovalDecision::Deny, Some(feedback), None)
+        .await
+        .map_err(err)
+}
+
+// ---- Agent Company: shared context -------------------------------------------
+
+#[tauri::command]
+pub async fn get_department_context(
+    core: State<'_, Core>,
+    department_id: String,
+    limit: Option<i64>,
+) -> CmdResult<Vec<ContextMessage>> {
+    core.get_department_context(&department_id, limit)
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn add_context_message(
+    core: State<'_, Core>,
+    department_id: String,
+    author_id: String,
+    message_type: ContextMessageType,
+    content: String,
+) -> CmdResult<ContextMessage> {
+    core.add_context_message(&department_id, &author_id, message_type, &content)
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn sync_department_context(
+    core: State<'_, Core>,
+    department_id: String,
+    last_n: Option<i64>,
+) -> CmdResult<Vec<ContextMessage>> {
+    core.sync_department_context(&department_id, last_n)
+        .await
+        .map_err(err)
+}
+
+// ---- Agent Company: department MCP -------------------------------------------
+
+#[tauri::command]
+pub async fn list_department_mcp_servers(
+    core: State<'_, Core>,
+    department_id: String,
+) -> CmdResult<Vec<DepartmentMCPServer>> {
+    core.get_department_mcp_config(&department_id)
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn toggle_department_mcp_server(
+    core: State<'_, Core>,
+    department_id: String,
+    mcp_server_id: String,
+    enabled: bool,
+) -> CmdResult<DepartmentMCPServer> {
+    core.toggle_department_mcp_server(&department_id, &mcp_server_id, enabled)
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn set_department_tool_override(
+    core: State<'_, Core>,
+    department_id: String,
+    mcp_server_id: String,
+    tool_name: String,
+    enabled: bool,
+) -> CmdResult<DepartmentMCPServer> {
+    core.set_tool_override(&department_id, &mcp_server_id, &tool_name, enabled)
+        .await
+        .map_err(err)
+}
+
+// ---- Agent Company: GitHub ---------------------------------------------------
+
+#[tauri::command]
+pub async fn github_browse_repos(
+    core: State<'_, Core>,
+    org: Option<String>,
+    limit: Option<u32>,
+) -> CmdResult<Vec<serde_json::Value>> {
+    core.github_browse_repos(org, limit).await
+}
+
+#[tauri::command]
+pub async fn github_clone_repo(
+    core: State<'_, Core>,
+    project_id: String,
+    repo: String,
+    department_id: Option<String>,
+) -> CmdResult<serde_json::Value> {
+    core.github_clone_repo(&project_id, &repo, department_id.as_deref())
+        .await
+}
+
+#[tauri::command]
+pub async fn github_import_issue(
+    core: State<'_, Core>,
+    project_id: String,
+    repo: String,
+    issue_number: i64,
+    department_id: String,
+    priority: TaskPriority,
+) -> CmdResult<TaskAssignment> {
+    core.github_import_issue(&project_id, &repo, issue_number, &department_id, priority)
+        .await
 }
